@@ -35,7 +35,7 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
   Future<void> initialize() async {
     try {
       // Read native service state, but require click approval for every session.
-      sharing = !mainGetBoolOption(kOptionStopService);
+      sharing = !await mainGetBoolOption(kOptionStopService);
       await registry.init();
       if (!mounted) return;
       ready = true;
@@ -64,10 +64,11 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
         registeredAt = now;
       }
       if (peer != registry.registeredPeer) throw StateError('设备身份发生变化');
+      final stopped = await mainGetBoolOption(kOptionStopService);
       if (mounted) setState(() {
         online = true;
         connecting = false;
-        sharing = !mainGetBoolOption(kOptionStopService);
+        sharing = !stopped;
       });
     } catch (_) {
       registeredAt = null;
@@ -87,7 +88,8 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
     try {
       // Desktop start/stop uses the native stop-service option (not Android's media service).
       await mainSetBoolOption(kOptionStopService, !enabled);
-      if (mounted) setState(() => sharing = !mainGetBoolOption(kOptionStopService));
+      final stopped = await mainGetBoolOption(kOptionStopService);
+      if (mounted) setState(() => sharing = !stopped);
     } catch (_) {
       hint('无法更改协助状态，请重试');
     } finally {

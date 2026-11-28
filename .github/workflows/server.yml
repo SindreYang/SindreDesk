@@ -651,8 +651,8 @@ jobs:
           DefaultDirName={localappdata}\Programs\SindreDeskLite
           DefaultGroupName=在一起
           PrivilegesRequired=lowest
-          ArchitecturesAllowed=x64compatible
-          ArchitecturesInstallIn64BitMode=x64compatible
+          ArchitecturesAllowed=x64
+          ArchitecturesInstallIn64BitMode=x64
           OutputDir=$out
           OutputBaseFilename=SindreDeskLite-windows-x64
           SetupIconFile=$ico
@@ -666,7 +666,7 @@ jobs:
           Name: "{autodesktop}\在一起"; Filename: "{app}\SindreDeskLite.exe"
           [Run]
           Filename: "{app}\SindreDeskLite.exe"; Description: "启动在一起"; Flags: nowait postinstall skipifsilent
-          "@ | Set-Content -Encoding utf8 $iss
+          "@ | Set-Content -Encoding utf8BOM $iss
           & $iscc $iss
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
           $exe = Join-Path $out "SindreDeskLite-windows-x64.exe"
