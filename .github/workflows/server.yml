@@ -7,6 +7,7 @@ on:
     paths:
       - 'lite/server/**'
       - 'lite/android/**'
+      - 'lite/desktop/**'
       - 'lite/prepare-android.py'
       - 'lite/build-server.sh'
       - 'lite/test-server.sh'
@@ -17,7 +18,7 @@ on:
       lite_target:
         description: 'Lite 验证范围'
         type: choice
-        options: [both, server, android]
+        options: [both, server, android, desktop, linux, windows]
         default: both
 permissions:
   contents: read
@@ -117,6 +118,8 @@ jobs:
     outputs:
       server: ${{ steps.plan.outputs.server }}
       android: ${{ steps.plan.outputs.android }}
+      linux: ${{ steps.plan.outputs.linux }}
+      windows: ${{ steps.plan.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -345,5 +348,333 @@ jobs:
         with:
           name: SindreDeskLite-Android-ARM64-test
           path: dist/SindreDeskLite-test.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  lite_desktop_bridge:
+    name: Lite / desktop FFI bridge
+    needs: lite_plan
+    if: needs.lite_plan.outputs.linux == 'true' || needs.lite_plan.outputs.windows == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare desktop source
+        run: |
+          python -m pip install Pillow==11.3.0
+          python -m py_compile lite/desktop/prepare.py
+          python lite/desktop/prepare.py
+      - name: Install bridge prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake gcc g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: "3.22.3"
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-expand
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: lite-rust-tools-ubuntu22-rust1.75-expand1.0.95-frb1.80.1-ndk3.1.2-v1
+      - name: Generate shared desktop FFI bridge
+        working-directory: lite/upstream
+        run: |
+          set -euo pipefail
+          command -v cargo-expand >/dev/null || cargo install cargo-expand --version 1.0.95 --locked
+          command -v flutter_rust_bridge_codegen >/dev/null || cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+          (cd flutter && flutter pub get)
+          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          mkdir -p bridge/src bridge/flutter/lib
+          cp src/bridge_generated.rs src/bridge_generated.io.rs bridge/src/
+          cp flutter/lib/generated_bridge.dart flutter/lib/generated_bridge.freezed.dart bridge/flutter/lib/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lite-desktop-ffi-bridge
+          path: lite/upstream/bridge/
+          if-no-files-found: error
+          retention-days: 3
+
+  lite_linux:
+    name: Lite / Linux desktop x64
+    needs: [lite_plan, lite_desktop_bridge]
+    if: needs.lite_plan.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: lite/upstream
+    env:
+      VCPKG_COMMIT: "120deac3062162151622ca4860575a33844ba10b"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare desktop source
+        working-directory: .
+        run: |
+          python -m pip install Pillow==11.3.0
+          python lite/desktop/prepare.py
+      - uses: actions/download-artifact@v8
+        with:
+          name: lite-desktop-ffi-bridge
+          path: lite/upstream
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+          cache-key: lite-desktop-linux-flutter-3.24.5-v1
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          workspaces: lite/upstream -> target
+          key: lite-desktop-linux-x64-rust1.75-vcpkg120deac3
+      - name: Apply Flutter SDK patch and analyze UI
+        run: |
+          set -euo pipefail
+          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          sdk="$(dirname "$(dirname "$(command -v flutter)")")"
+          if ! git -C "$sdk" apply --reverse --check "$patch"; then git -C "$sdk" apply "$patch"; fi
+          cd flutter
+          flutter pub get
+          dart analyze lib/sindre_lite
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/sindredesk-lite/vcpkg-desktop-linux
+          key: lite-vcpkg-desktop-linux-x64-120deac3-${{ hashFiles('lite/upstream/vcpkg.json') }}
+          restore-keys: lite-vcpkg-desktop-linux-x64-120deac3-
+      - name: Install vcpkg and native codecs
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/sindre-vcpkg"
+          git init "$root"
+          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$root" fetch --depth 1 origin "$VCPKG_COMMIT"
+          git -C "$root" fetch --unshallow origin "$VCPKG_COMMIT"
+          git -C "$root" checkout --detach "$VCPKG_COMMIT"
+          mkdir -p "$HOME/.cache/sindredesk-lite/vcpkg-desktop-linux/"{binary,downloads}
+          bash "$root/bootstrap-vcpkg.sh" -disableMetrics
+          export VCPKG_BINARY_SOURCES="clear;files,$HOME/.cache/sindredesk-lite/vcpkg-desktop-linux/binary,readwrite"
+          export VCPKG_DOWNLOADS="$HOME/.cache/sindredesk-lite/vcpkg-desktop-linux/downloads"
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+          "$root/vcpkg" install --triplet x64-linux --x-install-root="$root/installed"
+      - name: Compile Linux x64 Rust and Flutter
+        run: |
+          set -euo pipefail
+          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
+          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
+          cd flutter
+          flutter build linux --release
+          test -x build/linux/x64/release/bundle/sindredesklite
+          test -s build/linux/x64/release/bundle/lib/librustdesk.so
+      - name: Build and verify single Linux DEB
+        run: |
+          set -euo pipefail
+          bundle="$PWD/flutter/build/linux/x64/release/bundle"
+          root="$RUNNER_TEMP/lite-deb"
+          mkdir -p "$root/DEBIAN" "$root/opt/SindreDeskLite" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/128x128/apps" "$GITHUB_WORKSPACE/dist"
+          cp -a "$bundle/." "$root/opt/SindreDeskLite/"
+          cp flutter/assets/icon.png "$root/usr/share/icons/hicolor/128x128/apps/sindredesklite.png"
+          ln -s /opt/SindreDeskLite/sindredesklite "$root/usr/bin/sindredesklite"
+          cat > "$root/DEBIAN/control" <<'EOF'
+          Package: sindredesklite
+          Version: 0.1.0
+          Architecture: amd64
+          Maintainer: SindreDeskLite
+          Depends: libgtk-3-0t64, libayatana-appindicator3-1, libasound2t64, libpulse0, libxdo3, libxfixes3, libxcb-randr0, libxcb-shape0, libxcb-xfixes0, libx11-6, libpam0g, libva2, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libunwind8, libssl3t64
+          Description: 在一起 - authorized remote assistance and file transfer
+          EOF
+          cat > "$root/usr/share/applications/sindredesklite.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=在一起
+          Exec=/opt/SindreDeskLite/sindredesklite
+          Icon=sindredesklite
+          Categories=Network;
+          Terminal=false
+          EOF
+          mkdir -p "$root/usr/share/doc/sindredesklite"
+          cp LICENCE "$root/usr/share/doc/sindredesklite/copyright" 2>/dev/null || cp LICENSE "$root/usr/share/doc/sindredesklite/copyright"
+          ldd "$bundle/sindredesklite" > "$RUNNER_TEMP/lite-ldd"
+          ldd "$bundle/lib/librustdesk.so" >> "$RUNNER_TEMP/lite-ldd"
+          cat "$RUNNER_TEMP/lite-ldd"
+          if grep -q 'not found' "$RUNNER_TEMP/lite-ldd"; then exit 1; fi
+          out="$GITHUB_WORKSPACE/dist/SindreDeskLite-linux-x64.deb"
+          dpkg-deb --root-owner-group --build "$root" "$out"
+          dpkg-deb --info "$out"
+          sha256sum "$out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SindreDeskLite-linux-x64
+          path: dist/SindreDeskLite-linux-x64.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  lite_windows:
+    name: Lite / Windows desktop x64
+    needs: [lite_plan, lite_desktop_bridge]
+    if: needs.lite_plan.outputs.windows == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: lite/upstream
+    env:
+      VCPKG_COMMIT: "120deac3062162151622ca4860575a33844ba10b"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare desktop source
+        working-directory: .
+        run: |
+          python -m pip install Pillow==11.3.0
+          python lite/desktop/prepare.py
+      - uses: actions/download-artifact@v8
+        with:
+          name: lite-desktop-ffi-bridge
+          path: lite/upstream
+      - name: Install LLVM
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "15.0.6"
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+          cache-key: lite-desktop-windows-flutter-3.24.5-v1
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          workspaces: lite/upstream -> target
+          key: lite-desktop-windows-x64-rust1.75-vcpkg120deac3
+      - name: Apply Flutter SDK patch and analyze UI
+        run: |
+          set -euo pipefail
+          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          sdk="$(dirname "$(dirname "$(command -v flutter)")")"
+          if ! git -C "$sdk" apply --reverse --check "$patch"; then git -C "$sdk" apply "$patch"; fi
+          cd flutter
+          flutter pub get
+          dart analyze lib/sindre_lite
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/sindredesk-lite/vcpkg-desktop-windows
+          key: lite-vcpkg-desktop-windows-x64-120deac3-${{ hashFiles('lite/upstream/vcpkg.json') }}
+          restore-keys: lite-vcpkg-desktop-windows-x64-120deac3-
+      - name: Install vcpkg and native codecs
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/sindre-vcpkg"
+          git init "$root"
+          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$root" fetch --depth 1 origin "$VCPKG_COMMIT"
+          git -C "$root" fetch --unshallow origin "$VCPKG_COMMIT"
+          git -C "$root" checkout --detach "$VCPKG_COMMIT"
+          mkdir -p "$HOME/.cache/sindredesk-lite/vcpkg-desktop-windows/"{binary,downloads}
+          cmd.exe //c "$(cygpath -w "$root/bootstrap-vcpkg.bat")" -disableMetrics
+          export VCPKG_BINARY_SOURCES="clear;files,$(cygpath -m "$HOME/.cache/sindredesk-lite/vcpkg-desktop-windows/binary"),readwrite"
+          export VCPKG_DOWNLOADS="$(cygpath -m "$HOME/.cache/sindredesk-lite/vcpkg-desktop-windows/downloads")"
+          echo "VCPKG_ROOT=$(cygpath -m "$root")" >> "$GITHUB_ENV"
+          export VCPKG_DEFAULT_HOST_TRIPLET=x64-windows-static
+          "$root/vcpkg.exe" install --triplet x64-windows-static --x-install-root="$(cygpath -m "$root/installed")"
+      - name: Install pinned upstream Windows Flutter engine
+        shell: pwsh
+        run: |
+          $flutterRoot = Split-Path (Split-Path (Get-Command flutter).Source -Parent) -Parent
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          $actual = (Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash
+          if ($actual -ne "EC8CABF36EE4FF24C8D98DE25B00E70781EB03876265AEE84D0FE554A110036E") { throw "Windows engine SHA256 mismatch: $actual" }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          $engineDir = Join-Path $flutterRoot "bin/cache/artifacts/engine/windows-x64-release"
+          New-Item -ItemType Directory -Force -Path $engineDir | Out-Null
+          Copy-Item -Path "windows-x64-release/*" -Destination $engineDir -Recurse -Force
+      - name: Compile Windows x64 Rust and Flutter
+        env:
+          VCPKG_DEFAULT_TRIPLET: x64-windows-static
+          VCPKGRS_TRIPLET: x64-windows-static
+        run: |
+          set -euo pipefail
+          python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          test -s flutter/build/windows/x64/runner/Release/SindreDeskLite.exe
+          test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
+      - name: Build single per-user Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundle = (Resolve-Path "flutter/build/windows/x64/runner/Release").Path
+          $license = Get-ChildItem -File | Where-Object { $_.Name -in @("LICENCE","LICENSE") } | Select-Object -First 1
+          if (!$license) { throw "Missing upstream license" }
+          Copy-Item $license.FullName (Join-Path $bundle "LICENSE.txt")
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup --version=6.4.3 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed" }
+          }
+          $out = Join-Path $env:GITHUB_WORKSPACE "dist"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $ico = (Resolve-Path "flutter/windows/runner/resources/app_icon.ico").Path
+          $iss = Join-Path $env:RUNNER_TEMP "lite.iss"
+          @"
+          [Setup]
+          AppId=SindreDeskLite
+          AppName=在一起
+          AppVersion=0.1.0
+          DefaultDirName={localappdata}\Programs\SindreDeskLite
+          DefaultGroupName=在一起
+          PrivilegesRequired=lowest
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=$out
+          OutputBaseFilename=SindreDeskLite-windows-x64
+          SetupIconFile=$ico
+          Compression=lzma2
+          SolidCompression=yes
+          UninstallDisplayIcon={app}\SindreDeskLite.exe
+          [Files]
+          Source: "$bundle\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+          [Icons]
+          Name: "{group}\在一起"; Filename: "{app}\SindreDeskLite.exe"
+          Name: "{autodesktop}\在一起"; Filename: "{app}\SindreDeskLite.exe"
+          [Run]
+          Filename: "{app}\SindreDeskLite.exe"; Description: "启动在一起"; Flags: nowait postinstall skipifsilent
+          "@ | Set-Content -Encoding utf8 $iss
+          & $iscc $iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          $exe = Join-Path $out "SindreDeskLite-windows-x64.exe"
+          if (!(Test-Path $exe)) { throw "Missing installer" }
+          Get-FileHash $exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SindreDeskLite-windows-x64
+          path: dist/SindreDeskLite-windows-x64.exe
           if-no-files-found: error
           retention-days: 7

@@ -1,0 +1,187 @@
+"""从固定 RustDesk 提交生成 Linux / Windows 双向远程协助客户端。"""
+import base64
+import hashlib
+import ipaddress
+import json
+import re
+import shutil
+import ssl
+import subprocess
+import tempfile
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+REV = "6c578292e8ebbbec708b76986ba8c4bc7c509747"
+
+
+def replace(path, old, new):
+    value = path.read_text(encoding="utf-8")
+    if value.count(old) != 1:
+        raise RuntimeError(f"上游锚点变化: {path}: {old[:120]}")
+    path.write_text(value.replace(old, new, 1), encoding="utf-8")
+
+
+def substitute(path, pattern, new):
+    value, count = re.subn(pattern, lambda m: new, path.read_text(encoding="utf-8"), flags=re.M | re.S)
+    if count != 1:
+        raise RuntimeError(f"上游匹配失败: {path}: {pattern}, {count}")
+    path.write_text(value, encoding="utf-8")
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def prepare():
+    settings = json.loads((ROOT / "android/server.json").read_text(encoding="utf-8"))
+    ip = str(ipaddress.IPv4Address(settings["ip"]))
+    key = settings["rustdesk_key"].strip()
+    if len(base64.b64decode(key, validate=True)) != 32:
+        raise ValueError("无效服务端公钥")
+    cert = settings["tls_certificate"].strip() + "\n"
+    if hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() != settings["tls_sha256"].lower():
+        raise ValueError("TLS 证书指纹不一致")
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "api.crt"
+        path.write_text(cert, encoding="ascii")
+        run("openssl", "verify", "-CAfile", str(path), "-verify_ip", ip, "-purpose", "sslserver", str(path))
+    src = ROOT / "upstream"
+    if src.exists():
+        raise RuntimeError("上游工作树已存在，请使用干净的构建目录")
+    run("git", "init", str(src))
+    run("git", "-C", str(src), "remote", "add", "origin", "https://github.com/rustdesk/rustdesk.git")
+    run("git", "-C", str(src), "fetch", "--depth", "1", "origin", REV)
+    run("git", "-C", str(src), "checkout", "--detach", REV)
+    run("git", "-C", str(src), "submodule", "update", "--init", "--recursive")
+    config = src / "libs/hbb_common/src/config.rs"
+    for name, result in (("is_incoming_only", "false"), ("is_outgoing_only", "false"),
+                         ("is_disable_ab", "true"), ("is_disable_account", "true")):
+        substitute(config, rf"^pub fn {name}\(\) -> bool \{{\n.*?^\}}",
+                   f"pub fn {name}() -> bool {{\n    {result}\n}}")
+    substitute(config, r"^    pub static ref APP_NAME: RwLock<String> = [^;]+;",
+               '''    pub static ref APP_NAME: RwLock<String> = RwLock::new(
+        (if cfg!(target_os = "linux") { "sindredesklite" } else { "SindreDeskLite" }).to_owned());''')
+    substitute(config, r"^    pub fn get_rendezvous_server\(\) -> String \{\n.*?^    \}",
+               f'    pub fn get_rendezvous_server() -> String {{\n        "{ip}:22116".to_owned()\n    }}')
+    substitute(config, r"^    pub fn get_rendezvous_servers\(\) -> Vec<String> \{\n.*?^    \}",
+               "    pub fn get_rendezvous_servers() -> Vec<String> {\n        vec![Self::get_rendezvous_server()]\n    }")
+    substitute(config, r"^pub const RENDEZVOUS_SERVERS: &\[&str\] = [^;]+;",
+               f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{ip}:22116"];')
+    substitute(config, r"^pub const RS_PUB_KEY: &str = [^;]+;",
+               f'pub const RS_PUB_KEY: &str = "{key}";')
+    # Native processes need the same private-server trust before Flutter starts.
+    replace(config, '    pub fn get_option(k: &str) -> String {\n        get_or(\n            &OVERWRITE_SETTINGS,',
+            f'''    pub fn get_option(k: &str) -> String {{
+        match k {{
+            "key" => return "{key}".to_owned(),
+            "custom-rendezvous-server" => return "{ip}:22116".to_owned(),
+            "relay-server" => return "{ip}:22117".to_owned(),
+            "allow-logon-screen-password" | "allow-deep-link-password" |
+            "allow-deep-link-server-settings" | "enable-camera" | "enable-terminal" |
+            "enable-tunnel" | "enable-remote-printer" | "enable-audio" => return "N".to_owned(),
+            "direct-server" => return "".to_owned(),
+            _ => {{}}
+        }}
+        get_or(
+            &OVERWRITE_SETTINGS,''')
+    password = src / "libs/hbb_common/src/password_security.rs"
+    substitute(password, r"^pub fn approve_mode\(\) -> ApproveMode \{\n.*?^\}",
+               "pub fn approve_mode() -> ApproveMode {\n    ApproveMode::Click\n}")
+    substitute(password, r"^pub fn hide_cm\(\) -> bool \{\n.*?^\}",
+               "pub fn hide_cm() -> bool {\n    false\n}")
+    # Do not accidentally use the upstream product's installed Windows service.
+    substitute(src / "src/platform/windows.rs", r"^fn get_valid_subkey\(\) -> String \{\n.*?^\}",
+               'fn get_valid_subkey() -> String {\n    get_subkey(&crate::get_app_name(), false)\n}')
+    # Require encryption for rendezvous connections; do not support raw IP or alternate servers.
+    client = src / "src/client.rs"
+    replace(client, '        let other_server = interface.get_lch().read().unwrap().other_server.clone();',
+            '''        let other_server = interface.get_lch().read().unwrap().other_server.clone();
+        if other_server.is_some() || hbb_common::is_ip_str(peer) || hbb_common::is_domain_port_str(peer) {
+            bail!("Only the configured assistance server is supported");
+        }''')
+    # The upstream direct-IP branches occur before other_server; reject at the connection entry.
+    replace(client, '        if config::is_incoming_only() {\n            bail!("Incoming only mode");\n        }',
+            '''        if config::is_incoming_only() || hbb_common::is_ip_str(peer) || hbb_common::is_domain_port_str(peer) {
+            bail!("Only device IDs on the configured assistance server are supported");
+        }''')
+    replace(src / "src/server.rs", "    Connection::start(addr, stream, id, Arc::downgrade(&server), meta).await;",
+            '''    if !stream.is_secured() {
+        bail!("Encrypted peer connection required");
+    }
+    Connection::start(addr, stream, id, Arc::downgrade(&server), meta).await;''')
+    flutter = src / "flutter"
+    dest = flutter / "lib/sindre_lite"
+    dest.mkdir()
+    # Identical four-digit registration and TLS validation implementation on both clients.
+    android = (ROOT / "android/lite_home.dart").read_text(encoding="utf-8")
+    registry = android.split("class LiteHome extends StatefulWidget", 1)[0]
+    begin = registry.index("/// 只在受信任")
+    (dest / "registry.dart").write_text(
+        "import 'dart:convert';\nimport 'dart:io';\nimport 'dart:math';\nimport 'package:path_provider/path_provider.dart';\nimport 'lite_config.dart';\n\n" + registry[begin:], encoding="utf-8")
+    shutil.copy2(ROOT / "desktop/lite_home.dart", dest / "lite_home.dart")
+    (dest / "lite_config.dart").write_text(
+        f"const liteServerIp = {json.dumps(ip)};\n"
+        f"const liteCertificate = {json.dumps(cert)};\n", encoding="utf-8")
+    main = flutter / "lib/main.dart"
+    replace(main, "  await initEnv(kAppTypeMain);\n  checkUpdate();\n  // trigger connection status updater",
+            "  await initEnv(kAppTypeMain);\n  // trigger connection status updater")
+    replace(main, "    bind.pluginSyncUi(syncTo: kAppTypeMain);\n    bind.pluginListReload();", "")
+    replace(main, "  await Future.wait([gFFI.abModel.loadCache(), gFFI.groupModel.loadCache()]);\n  gFFI.userModel.refreshCurrentUser();\n  runApp(App());\n\n  bool? alwaysOnTop;", "  runApp(App());\n\n  bool? alwaysOnTop;")
+    replace(main, "    final handledByUniLinks = await initUniLinks();\n    debugPrint(\"handled by uni links: $handledByUniLinks\");\n    if (handledByUniLinks || handleUriLink(cmdArgs: kBootArgs)) {",
+            "    if (false) {")
+    replace(main, ": bind.mainGetAppNameSync(),", ': "在一起",')
+    tab = flutter / "lib/desktop/pages/desktop_tab_page.dart"
+    replace(tab, "import 'package:flutter_hbb/desktop/pages/desktop_home_page.dart';",
+            "import 'package:flutter_hbb/sindre_lite/lite_home.dart';")
+    replace(tab, "page: DesktopHomePage(", "page: DesktopLiteHome(")
+    replace(tab, "offstage: bind.isIncomingOnly() || bind.isDisableSettings(),", "offstage: true,")
+    replace(flutter / "lib/desktop/widgets/tabbar_widget.dart",
+            '"RustDesk",\n                              style: TextStyle(fontSize: 13),',
+            '"在一起",\n                              style: TextStyle(fontSize: 13),')
+    common = flutter / "lib/common.dart"
+    replace(common, "String getWindowName({WindowType? overrideType}) {\n  final name = bind.mainGetAppNameSync();",
+            'String getWindowName({WindowType? overrideType}) {\n  const name = "在一起";')
+    replace(common, "Widget loadLogo() => const _Logo();",
+            'Widget loadLogo() => Image.asset("assets/icon.png", width: 60, height: 60);')
+    replace(src / "src/lang.rs", "        s\n    };", '''        if name != "powered_by_me" {
+            s = s.replace("SindreDeskLite", "在一起").replace("sindredesklite", "在一起");
+            s = s.replace("RustDesk", "在一起");
+        }
+        s
+    };''')
+    image = Image.open(ROOT / "android/icon.webp").convert("RGB")
+    for name in ("icon", "logo", "logo_light", "logo_dark"):
+        image.save(flutter / f"assets/{name}.png")
+    image.save(flutter / "assets/icon.ico", sizes=[(16,16),(32,32),(48,48),(64,64),(128,128)])
+    shutil.copyfile(flutter / "assets/icon.ico", flutter / "windows/runner/resources/app_icon.ico")
+    (flutter / "assets/icon.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#318DF1"/><path d="M32 51 13 32C0 12 24 5 32 21 40 5 64 12 51 32Z" fill="#fff"/></svg>', encoding="utf-8")
+    replace(flutter / "windows/CMakeLists.txt", 'set(BINARY_NAME "rustdesk")', 'set(BINARY_NAME "SindreDeskLite")')
+    replace(flutter / "linux/CMakeLists.txt", 'set(BINARY_NAME "rustdesk")', 'set(BINARY_NAME "sindredesklite")')
+    replace(flutter / "linux/CMakeLists.txt", 'set(APPLICATION_ID "com.carriez.flutter_hbb")',
+            'set(APPLICATION_ID "com.sindre.desk.lite")')
+    rc = flutter / "windows/runner/Runner.rc"
+    for old, new in (('VALUE "FileDescription", "RustDesk Remote Desktop"', 'VALUE "FileDescription", "在一起"'),
+                     ('VALUE "OriginalFilename", "rustdesk.exe"', 'VALUE "OriginalFilename", "SindreDeskLite.exe"'),
+                     ('VALUE "InternalName", "rustdesk"', 'VALUE "InternalName", "SindreDeskLite"'),
+                     ('VALUE "ProductName", "RustDesk"', 'VALUE "ProductName", "在一起"')):
+        replace(rc, old, new)
+    linux = flutter / "linux/my_application.cc"
+    substitute(linux, r"^  // try setting icon for rustdesk, which uses the system cache\n.*?^  // Use a header bar",
+               '''  g_autofree gchar* executable = g_file_read_link("/proc/self/exe", NULL);
+  if (executable != NULL) {
+    g_autofree gchar* directory = g_path_get_dirname(executable);
+    g_autofree gchar* icon_path = g_build_filename(directory, "data", "flutter_assets",
+        "assets", "icon.png", NULL);
+    gtk_window_set_icon_from_file(window, icon_path, NULL);
+  }
+  // Use a header bar''')
+    replace(linux, 'gtk_header_bar_set_title(header_bar, "rustdesk");', 'gtk_header_bar_set_title(header_bar, "在一起");')
+    replace(linux, 'gtk_window_set_title(window, "rustdesk");', 'gtk_window_set_title(window, "在一起");')
+    print("在一起桌面源码准备完成；远控和文件传输继续使用原生授权窗口。")
+
+
+if __name__ == "__main__":
+    prepare()

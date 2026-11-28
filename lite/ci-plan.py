@@ -9,6 +9,8 @@ GROUPS = {
         "lite/server", "lite/build-server.sh", "lite/test-server.sh")),
     "android": ("Lite / Android ARM64 compile", (
         "lite/android", "lite/prepare-android.py")),
+    "linux": ("Lite / Linux desktop x64", ("lite/desktop", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
+    "windows": ("Lite / Windows desktop x64", ("lite/desktop", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
 }
 WORKFLOW = ".github/workflows/server.yml"
 
@@ -21,10 +23,13 @@ def workflow_inputs(revision, name):
     header, sep, jobs = raw.partition("\njobs:\n")
     if not sep:
         raise ValueError("Missing workflow jobs")
-    match = re.search(r"(?ms)^  lite_" + re.escape(name) + r":\n.*?(?=^  [A-Za-z0-9_-]+:[ \t]*$|\Z)", jobs)
-    if not match:
-        raise ValueError("Missing build job")
-    return header, match.group(0).rstrip()
+    def job(job_name):
+        match = re.search(r"(?ms)^  " + re.escape(job_name) + r":\n.*?(?=^  [A-Za-z0-9_-]+:[ \t]*$|\Z)", jobs)
+        return match.group(0).rstrip() if match else None
+    # Trigger-only edits do not invalidate other platform builds.
+    common = header[header.index("\npermissions:"):]
+    return (common, job("lite_" + name),
+            job("lite_desktop_bridge") if name in ("linux", "windows") else None)
 
 def same_inputs(old, current, name, paths):
     result = subprocess.run(["git", "diff", "--quiet", old, current, "--", *paths])
@@ -34,7 +39,7 @@ def same_inputs(old, current, name, paths):
 
 def select():
     target = os.environ["TARGET"]
-    required = {name: target in ("both", name) for name in GROUPS}
+    required = {name: target in ("both", name) or (target == "desktop" and name in ("linux", "windows")) for name in GROUPS}
     pr = os.environ.get("PR_NUMBER")
     if not pr:
         return required
