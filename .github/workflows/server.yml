@@ -543,6 +543,8 @@ jobs:
     env:
       VCPKG_COMMIT: "120deac3062162151622ca4860575a33844ba10b"
       CARGO_INCREMENTAL: "0"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v7
         with:
