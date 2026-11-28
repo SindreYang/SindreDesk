@@ -492,10 +492,10 @@ jobs:
           set -euo pipefail
           bundle="$PWD/flutter/build/linux/x64/release/bundle"
           root="$RUNNER_TEMP/lite-deb"
-          mkdir -p "$root/DEBIAN" "$root/opt/SindreDeskLite" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/128x128/apps" "$GITHUB_WORKSPACE/dist"
-          cp -a "$bundle/." "$root/opt/SindreDeskLite/"
+          mkdir -p "$root/DEBIAN" "$root/usr/lib/sindredesklite" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/128x128/apps" "$GITHUB_WORKSPACE/dist"
+          cp -a "$bundle/." "$root/usr/lib/sindredesklite/"
           cp flutter/assets/icon.png "$root/usr/share/icons/hicolor/128x128/apps/sindredesklite.png"
-          ln -s /opt/SindreDeskLite/sindredesklite "$root/usr/bin/sindredesklite"
+          ln -s /usr/lib/sindredesklite/sindredesklite "$root/usr/bin/sindredesklite"
           cat > "$root/DEBIAN/control" <<'EOF'
           Package: sindredesklite
           Version: 0.1.0
@@ -508,12 +508,17 @@ jobs:
           [Desktop Entry]
           Type=Application
           Name=在一起
-          Exec=/opt/SindreDeskLite/sindredesklite
+          Exec=/usr/lib/sindredesklite/sindredesklite
           Icon=sindredesklite
           Categories=Network;
           Terminal=false
           EOF
-          mkdir -p "$root/usr/share/doc/sindredesklite"
+          mkdir -p "$root/usr/share/doc/sindredesklite" "$root/lib/systemd/system"
+          cp "$GITHUB_WORKSPACE/lite/desktop/sindredesklite.service" "$root/lib/systemd/system/sindredesklite.service"
+          systemd-analyze verify "$root/lib/systemd/system/sindredesklite.service" 2>&1 | tee "$RUNNER_TEMP/lite-unit-check" || true
+          printf '#!/bin/sh\nset -e\nif [ -d /run/systemd/system ]; then systemctl daemon-reload; fi\n' > "$root/DEBIAN/postinst"
+          printf '#!/bin/sh\nset -e\nif [ "$1" = remove ] && [ -d /run/systemd/system ]; then systemctl disable --now sindredesklite.service || true; fi\n' > "$root/DEBIAN/prerm"
+          chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
           cp LICENCE "$root/usr/share/doc/sindredesklite/copyright" 2>/dev/null || cp LICENSE "$root/usr/share/doc/sindredesklite/copyright"
           ldd "$bundle/sindredesklite" > "$RUNNER_TEMP/lite-ldd"
           ldd "$bundle/lib/librustdesk.so" >> "$RUNNER_TEMP/lite-ldd"
@@ -628,7 +633,7 @@ jobs:
           python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           test -s flutter/build/windows/x64/runner/Release/SindreDeskLite.exe
           test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
-      - name: Build single per-user Windows installer
+      - name: Build single protected Windows installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -650,9 +655,10 @@ jobs:
           AppId=SindreDeskLite
           AppName=在一起
           AppVersion=0.1.0
-          DefaultDirName={localappdata}\Programs\SindreDeskLite
+          DefaultDirName={autopf}\Programs\SindreDeskLite
           DefaultGroupName=在一起
-          PrivilegesRequired=lowest
+          PrivilegesRequired=admin
+          DisableDirPage=yes
           ArchitecturesAllowed=x64
           ArchitecturesInstallIn64BitMode=x64
           OutputDir=$out
@@ -666,6 +672,9 @@ jobs:
           [Icons]
           Name: "{group}\在一起"; Filename: "{app}\SindreDeskLite.exe"
           Name: "{autodesktop}\在一起"; Filename: "{app}\SindreDeskLite.exe"
+          [UninstallRun]
+          Filename: "{sys}\\sc.exe"; Parameters: "stop SindreDeskLite"; Flags: runhidden waituntilterminated
+          Filename: "{sys}\\sc.exe"; Parameters: "delete SindreDeskLite"; Flags: runhidden waituntilterminated
           [Run]
           Filename: "{app}\SindreDeskLite.exe"; Description: "启动在一起"; Flags: nowait postinstall skipifsilent
           "@ | Set-Content -Encoding utf8BOM $iss

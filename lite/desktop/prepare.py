@@ -34,6 +34,105 @@ def run(*args):
     subprocess.run(args, check=True)
 
 
+def replace_text_once(text, old, new):
+    if text.count(old) != 1:
+        raise RuntimeError(f"Password patch anchor changed: {old[:100]}")
+    return text.replace(old, new, 1)
+
+
+def patch_fixed_password(text):
+    text = replace_text_once(text,
+        'pub fn main_set_permanent_password_with_result(password: String) -> bool {\n    ui_interface::set_permanent_password_with_result(password)\n}',
+        '''fn sindre_cache_key() -> Option<hbb_common::sodiumoxide::crypto::secretbox::Key> {
+    use hbb_common::{sha2::{Digest, Sha256}, sodiumoxide::crypto::secretbox};
+    // Use private signing material, not the advertised public key or machine ID.
+    let (secret, _) = config::Config::get_key_pair();
+    if secret.len() != hbb_common::sodiumoxide::crypto::sign::SECRETKEYBYTES {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"sindredesk-local-password-cache-v1");
+    hasher.update(&secret);
+    secretbox::Key::from_slice(&hasher.finalize())
+}
+
+fn sindre_encrypt_password(password: &str) -> Option<Vec<u8>> {
+    use hbb_common::sodiumoxide::crypto::secretbox;
+    let key = sindre_cache_key()?;
+    let nonce = secretbox::gen_nonce();
+    let mut cipher = nonce.0.to_vec();
+    cipher.extend(secretbox::seal(password.as_bytes(), &nonce, &key));
+    Some(cipher)
+}
+
+fn sindre_decrypt_password(cipher: &[u8]) -> Option<Vec<u8>> {
+    use hbb_common::sodiumoxide::crypto::secretbox;
+    if cipher.len() < secretbox::NONCEBYTES + secretbox::MACBYTES {
+        return None;
+    }
+    let key = sindre_cache_key()?;
+    let nonce = secretbox::Nonce::from_slice(&cipher[..secretbox::NONCEBYTES])?;
+    secretbox::open(&cipher[secretbox::NONCEBYTES..], &nonce, &key).ok()
+}
+
+fn sindre_password_state() -> String {
+    // A failed desktop IPC query is not evidence that the password is unset.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        match crate::ipc::get_config("permanent-password-set") {
+            Ok(Some(value)) if value == "N" => return "missing".to_owned(),
+            Ok(Some(value)) if value == "Y" => {},
+            _ => return "unavailable".to_owned(),
+        }
+        if crate::ipc::sync_permanent_password_storage_from_daemon().is_err() {
+            return "unavailable".to_owned();
+        }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    if !config::Config::has_permanent_password() {
+        return "missing".to_owned();
+    }
+    let cached = LocalConfig::get_option("sindre-fixed-password-encrypted");
+    let Ok(cipher) = hbb_common::sodiumoxide::base64::decode(cached, hbb_common::sodiumoxide::base64::Variant::Original) else {
+        return "legacy".to_owned();
+    };
+    let Some(plain) = sindre_decrypt_password(&cipher) else {
+        return "legacy".to_owned();
+    };
+    let Ok(password) = String::from_utf8(plain) else {
+        return "legacy".to_owned();
+    };
+    let (storage, salt) = config::Config::get_local_permanent_password_storage_and_salt();
+    if !salt.is_empty() && config::decode_permanent_password_h1_from_storage(&storage)
+        == Some(config::compute_permanent_password_h1(&password, &salt)) {
+        return format!("ready:{}", password);
+    }
+    "legacy".to_owned()
+}
+
+pub fn main_set_permanent_password_with_result(password: String) -> bool {
+    if password.len() < 12 {
+        return false;
+    }
+    // Only the local GUI cache is reversible; native authentication keeps its salted hash.
+    // Encryption failure must not silently fall back to plaintext.
+    let Some(cipher) = sindre_encrypt_password(&password) else {
+        return false;
+    };
+    let encoded = hbb_common::sodiumoxide::base64::encode(cipher, hbb_common::sodiumoxide::base64::Variant::Original);
+    if !ui_interface::set_permanent_password_with_result(password) {
+        return false;
+    }
+    LocalConfig::set_option("sindre-fixed-password-encrypted".to_owned(), encoded.clone());
+    LocalConfig::get_option_from_file("sindre-fixed-password-encrypted") == encoded
+}''')
+    return replace_text_once(text, 'pub fn main_get_common(key: String) -> String {',
+        '''pub fn main_get_common(key: String) -> String {
+    if key == "sindre-fixed-password" {
+        return sindre_password_state();
+    }''')
+
+
 def prepare():
     settings = json.loads((ROOT / "android/server.json").read_text(encoding="utf-8"))
     ip = str(ipaddress.IPv4Address(settings["ip"]))
@@ -88,12 +187,39 @@ def prepare():
             &OVERWRITE_SETTINGS,''')
     password = src / "libs/hbb_common/src/password_security.rs"
     substitute(password, r"^pub fn approve_mode\(\) -> ApproveMode \{\n.*?^\}",
-               "pub fn approve_mode() -> ApproveMode {\n    ApproveMode::Click\n}")
+               "pub fn approve_mode() -> ApproveMode {\n    ApproveMode::Password\n}")
+    substitute(password, r"^fn verification_method\(\) -> VerificationMethod \{\n.*?^\}",
+               "fn verification_method() -> VerificationMethod {\n    VerificationMethod::OnlyUsePermanentPassword\n}")
     substitute(password, r"^pub fn hide_cm\(\) -> bool \{\n.*?^\}",
                "pub fn hide_cm() -> bool {\n    false\n}")
     # Do not accidentally use the upstream product's installed Windows service.
     substitute(src / "src/platform/windows.rs", r"^fn get_valid_subkey\(\) -> String \{\n.*?^\}",
                'fn get_valid_subkey() -> String {\n    get_subkey(&crate::get_app_name(), false)\n}')
+    # Reuse the original SindreDesk Host native password-cache and installation hardening.
+    ffi = src / "src/flutter_ffi.rs"
+    ffi.write_text(patch_fixed_password(ffi.read_text(encoding="utf-8")), encoding="utf-8")
+    replace(ffi, 'pub fn main_get_common(key: String) -> String {',
+            '''pub fn main_get_common(key: String) -> String {
+    if key == "sindre-installed-lite" {
+        #[cfg(target_os = "windows")]
+        return crate::platform::is_cur_exe_the_installed().to_string();
+        #[cfg(not(target_os = "windows"))]
+        return false.to_string();
+    }''')
+    windows_native = src / "src/platform/windows.rs"
+    substitute(windows_native, r"^fn get_default_install_path\(\) -> String \{\n.*?^\}",
+               '''fn get_default_install_path() -> String {
+    let pf = get_reg_of(r"HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion", "ProgramFilesDir");
+    let pf = if std::path::Path::new(&pf).is_absolute() { pf } else { r"C:\\Program Files".to_owned() };
+    format!(r"{}\\{}", pf, crate::get_app_name())
+}''')
+    replace(windows_native, "    let mut path = path.trim_end_matches('\\\\').to_owned();",
+            "    let mut path = String::new();")
+    linux_native = src / "src/platform/linux.rs"
+    replace(linux_native, 'format!("cp -f {} {}; cp -f {} {};", src1, dst, src2, dst)',
+            'format!("install -d -m 700 {} && install -m 600 {} {} && install -m 600 {} {} &&", dst, src1, dst, src2, dst)')
+    replace(linux_native, '"{cp} systemctl enable {app_name}; systemctl start {app_name};"',
+            '"{cp} systemctl enable {app_name} && systemctl start {app_name};"')
     # Require encryption for rendezvous connections; do not support raw IP or alternate servers.
     client = src / "src/client.rs"
     replace(client, '        let other_server = interface.get_lch().read().unwrap().other_server.clone();',
@@ -151,6 +277,7 @@ def prepare():
     (dest / "registry.dart").write_text(
         "import 'dart:convert';\nimport 'dart:io';\nimport 'dart:math';\nimport 'package:path_provider/path_provider.dart';\nimport 'lite_config.dart';\n\n" + registry[begin:], encoding="utf-8")
     shutil.copy2(ROOT / "desktop/lite_home.dart", dest / "lite_home.dart")
+    shutil.copy2(ROOT / "desktop/desktop_autostart.dart", dest / "desktop_autostart.dart")
     (dest / "lite_config.dart").write_text(
         f"const liteServerIp = {json.dumps(ip)};\n"
         f"const liteCertificate = {json.dumps(cert)};\n", encoding="utf-8")
