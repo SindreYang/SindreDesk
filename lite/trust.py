@@ -102,8 +102,9 @@ def apply(src: Path, desktop: bool):
             "            challenge: Config::get_auto_password(6),\n            lite_nonce: hbb_common::sodiumoxide::randombytes::randombytes(32).into(),")
     replace(server, "    SwitchSides = 4,\n}", "    SwitchSides = 4,\n    LiteTrustedDevice = 5,\n}")
     # 固定首次登录请求，禁止待批准期间切换身份或会话类型。
-    replace(server, "            self.handle_login_request_without_validation(&lr).await;",
-            '''            if !self.lr.my_id.is_empty() {
+    replace(server, "        if let Some(message::Union::LoginRequest(lr)) = msg.union {\n            self.handle_login_request_without_validation(&lr).await;",
+            '''        if let Some(message::Union::LoginRequest(lr)) = msg.union {
+            if !self.lr.my_id.is_empty() {
                 return true;
             }
             if !self.stream.is_secured() || !crate::lite_trust::verify_login(&self.hash, &lr, &Config::get_id()) {
@@ -152,7 +153,7 @@ def apply(src: Path, desktop: bool):
     server.write_text(source, encoding="utf-8")
     cm = src / "flutter/lib/desktop/pages/server_page.dart"
     replace(cm, "                      text: 'Accept',", "                      text: '同意并信任',")
-    replace(cm, "               text: 'Accept and Elevate',", "               text: '同意并信任（提权）',")
+    replace(cm, "              text: 'Accept and Elevate',", "              text: '同意并信任（提权）',")
 
 
 RUST = r'''
@@ -263,5 +264,59 @@ mod tests {
         wrong.lite_proof = Default::default();
         assert!(!verify_login(&hash, &wrong, "host123"));
     }
+    // 真实磁盘读写回归：同一套原生传输作业、分块、压缩、目录枚举与文件收尾。
+    // 不等同于跨设备网络会话测试，后者仍须两台已授权设备验收。
+    #[test]
+    fn desktop_file_jobs_roundtrip() {
+        use hbb_common::fs::{self as transfer, DataSource, JobType, TransferJob};
+        use std::{fs, path::PathBuf};
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        }
+        let root = Temp(std::env::temp_dir().join(format!("lite-transfer-{}", uuid::Uuid::new_v4())));
+        fs::create_dir_all(&root.0).unwrap();
+        let source = root.0.join("发送目录");
+        let target = root.0.join("接收目录");
+        fs::create_dir_all(source.join("子目录")).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        // 多个 128 KiB 传输块，包含中文文件名和二进制内容。
+        let payload: Vec<u8> = (0..(3 * 1024 * 1024 + 17))
+            .map(|n| ((n * 31 + n / 127) % 251) as u8).collect();
+        let relative = "子目录/测试文件.bin";
+        fs::write(source.join(relative), &payload).unwrap();
+        let dir = transfer::read_dir(&source, true).unwrap();
+        assert!(dir.entries.iter().any(|entry| entry.name == "子目录"));
+        let runtime = hbb_common::tokio::runtime::Builder::new_current_thread()
+            .enable_all().build().unwrap();
+        runtime.block_on(async {
+            for (id, from, to) in [(1, &source, &target), (2, &target, &source)] {
+                if id == 2 { fs::remove_file(to.join(relative)).unwrap(); }
+                let mut reader = TransferJob::new_read(
+                    id, JobType::Generic, String::new(), DataSource::FilePath(from.clone()),
+                    0, true, false, false).unwrap();
+                let files = reader.files().clone();
+                assert_eq!(files.len(), 1);
+                assert_eq!(files[0].size, payload.len() as u64);
+                let mut writer = TransferJob::new_write(
+                    id, JobType::Generic, String::new(), DataSource::FilePath(to.clone()),
+                    0, true, true, false).with_files(files).unwrap();
+                loop {
+                    reader.init_data_stream_for_cm().await.unwrap();
+                    match reader.read().await.unwrap() {
+                        Some(block) if !block.data.is_empty() => writer.write(block).await.unwrap(),
+                        Some(_) => break,
+                        None => break,
+                    }
+                }
+                assert_eq!(writer.finished_size(), payload.len() as u64);
+                writer.modify_time();
+                drop(writer);
+                let result = fs::read(to.join(relative)).unwrap();
+                assert_eq!(Sha256::digest(&result), Sha256::digest(&payload));
+            }
+        });
+    }
+
 }
 '''

@@ -79,6 +79,8 @@ def prepare():
             "key" => return "{key}".to_owned(),
             "custom-rendezvous-server" => return "{ip}:22116".to_owned(),
             "relay-server" => return "{ip}:22117".to_owned(),
+            "access-mode" => return "".to_owned(),
+            "enable-file-transfer" => return "Y".to_owned(),
             "allow-logon-screen-password" | "allow-deep-link-password" |
             "allow-deep-link-server-settings" | "enable-camera" | "enable-terminal" |
             "enable-tunnel" | "enable-remote-printer" | "enable-audio" => return "N".to_owned(),
