@@ -111,6 +111,36 @@ def prepare():
         bail!("Encrypted peer connection required");
     }
     Connection::start(addr, stream, id, Arc::downgrade(&server), meta).await;''')
+    # Separate local discovery from original RustDesk; discovery is not authentication.
+    lan = src / "src/lan.rs"
+    replace(lan, "config::{self, RENDEZVOUS_PORT},", "config,")
+    replace(lan, "(RENDEZVOUS_PORT + 3) as _", "32129")
+    replace(lan, 'if p.cmd == "ping"\n                            && config::option2bool(',
+            '''if p.cmd == "ping"
+                            && matches!(addr.ip(), IpAddr::V4(ip) if ip.is_private())
+                            && !config::option2bool("stop-service", &Config::get_option("stop-service"))
+                            && config::option2bool(''')
+    replace(lan, 'if p.cmd == "pong" {',
+            'if p.cmd == "pong" && matches!(addr.ip(), IpAddr::V4(ip) if ip.is_private()) {')
+    replace(lan, '            ipv4s.push(ipv4.addr.clone());',
+            '            if ipv4.addr.is_private() { ipv4s.push(ipv4.addr); }')
+    replace(lan, '    ipv4s.push(Ipv4Addr::UNSPECIFIED); // for robustness',
+            '    // Do not broadcast on public interfaces.')
+    replace(lan, 'IpAddr, Ipv4Addr, SocketAddr,', 'IpAddr, SocketAddr,')
+    replace(lan, '    let mut last_recv_time = Instant::now();',
+            '    let started = Instant::now();\n    let mut last_recv_time = started;')
+    replace(lan, 'if last_recv_time.elapsed().as_millis() > 3_000 {',
+            'if started.elapsed().as_millis() > 3_000 || last_recv_time.elapsed().as_millis() > 3_000 {')
+    replace(src / "src/rendezvous_mediator.rs",
+            "let start_lan_listening = crate::platform::is_installed();",
+            "let start_lan_listening = true;")
+    replace(src / "src/ui_interface.rs",
+            "config::LanPeers::load()\n        .peers\n        .iter()\n        .map(|peer| {",
+            "config::LanPeers::load()\n        .peers\n        .iter()\n        .filter(|peer| peer.online)\n        .map(|peer| {")
+    # Fail closed when peer authentication cannot establish encryption.
+    replace(client, '                return Ok(option_pk);', '                bail!("Verified peer identity required");')
+    replace(client, '        Ok(option_pk)\n    }',
+            '        if !conn.is_secured() { bail!("Encrypted peer handshake required"); }\n        Ok(option_pk)\n    }')
     flutter = src / "flutter"
     dest = flutter / "lib/sindre_lite"
     dest.mkdir()
