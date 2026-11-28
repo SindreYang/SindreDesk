@@ -72,6 +72,20 @@ def main():
         text, n = re.subn(r'^pub const RENDEZVOUS_SERVERS: &\[&str\] = [^;]+;', f'pub const RENDEZVOUS_SERVERS: &[&str] = &["{ip}:22116"];', text, flags=re.M)
         if n != 1:
             raise RuntimeError("RENDEZVOUS_SERVERS anchor")
+        text = replace_once(text, 'pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";', f'pub const RS_PUB_KEY: &str = "{key}";')
+        text = replace_once(text, '    pub fn get_option(k: &str) -> String {\n        get_or(\n            &OVERWRITE_SETTINGS,',
+            f'''    pub fn get_option(k: &str) -> String {{
+        match k {{
+            "key" => return "{key}".to_owned(),
+            "custom-rendezvous-server" => return "{ip}:22116".to_owned(),
+            "relay-server" => return "{ip}:22117".to_owned(),
+            "enable-file-transfer" | "enable-audio" | "allow-logon-screen-password" |
+            "allow-deep-link-password" | "allow-deep-link-server-settings" => return "N".to_owned(),
+            "direct-server" => return "".to_owned(),
+            _ => {{}}
+        }}
+        get_or(
+            &OVERWRITE_SETTINGS,''')
         return text
     patch(src/"libs/hbb_common/src/config.rs", config)
     def password(text):

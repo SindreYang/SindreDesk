@@ -483,6 +483,7 @@ jobs:
         run: |
           set -euo pipefail
           sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
+          cargo test --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release lite_trust::tests
           cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
           cd flutter
           flutter build linux --release

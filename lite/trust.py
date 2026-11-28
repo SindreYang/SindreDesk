@@ -1,5 +1,6 @@
 """Lite 家庭设备信任：复用原生密钥、加密会话和本机批准，不使用访问密码。"""
 from pathlib import Path
+import re
 
 
 def replace(path: Path, old: str, new: str):
@@ -89,8 +90,14 @@ def apply(src: Path, desktop: bool):
     replace(server, '        if self.require_2fa.is_some() && !lr.hwid.is_empty() && Self::enable_trusted_devices() {',
             '        if false && self.require_2fa.is_some() && !lr.hwid.is_empty() && Self::enable_trusted_devices() {')
     # 禁止未授权状态的原生 switch-sides 票据成为另一条无人值守入口。
-    replace(server, "                            self.from_switch = true;",
-            "                            return false;\n                            #[allow(unreachable_code)]\n                            { self.from_switch = true; }")
+    source = server.read_text(encoding="utf-8")
+    source, count = re.subn(
+        r"(?ms)^        \} else if let Some\(message::Union::SwitchSidesResponse\(_s\)\) = msg\.union \{\n.*?(?=^        \} else if self\.authorized \{)",
+        lambda _: "        } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {\n            return false;\n",
+        source)
+    if count != 1:
+        raise RuntimeError("Switch-sides patch anchor changed")
+    server.write_text(source, encoding="utf-8")
     cm = src / "flutter/lib/desktop/pages/server_page.dart"
     replace(cm, "                      text: 'Accept',", "                      text: '同意并信任',")
     replace(cm, "               text: 'Accept and Elevate',", "               text: '同意并信任（提权）',")
