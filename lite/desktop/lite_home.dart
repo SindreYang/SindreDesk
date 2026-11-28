@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +41,7 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
 
   Future<void> initialize() async {
     try {
-      // Read native service state; password-only desktop authentication is enforced in Rust.
+      // Read native service state; Each first desktop connection needs local trust approval.
       sharing = !await mainGetBoolOption(kOptionStopService);
       await registry.init();
       if (!mounted) return;
@@ -97,10 +97,6 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
     setState(() => busy = true);
     try {
       // Desktop start/stop uses the native stop-service option (not Android's media service).
-      if (enabled && await bind.mainGetCommon(key: 'permanent-password-set') != 'true') {
-        hint('请先设置固定密码');
-        return;
-      }
       await mainSetBoolOption(kOptionStopService, !enabled);
       final stopped = await mainGetBoolOption(kOptionStopService);
       if (mounted) setState(() => sharing = !stopped);
@@ -195,7 +191,7 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
       ]),
       if (lan) Padding(padding: const EdgeInsets.symmetric(vertical: 8),
         child: Text(scanning ? '正在查找同一局域网的设备…' :
-          '仅发现已开启协助的桌面设备；连接仍需服务器认证和固定密码。')),
+          '仅发现已开启协助的桌面设备；首次连接需对方确认，已信任设备自动连接。')),
       if (!(lan && (scanning || !scanned))) AnimatedBuilder(
         animation: model,
         builder: (context, _) {
@@ -266,16 +262,15 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
               const Text('我的验证码', style: TextStyle(fontSize: 24)),
               SelectableText(registry.code.isEmpty ? '----' : registry.code,
                 style: const TextStyle(fontSize: 70, fontWeight: FontWeight.bold, color: Colors.blue)),
-              const Text('将设备码和固定密码仅告诉您信任的家人。', textAlign: TextAlign.center),
+              const Text('将四位设备码告诉家人。首次连接请确认，之后自动连接。', textAlign: TextAlign.center),
               const SizedBox(height: 24),
               FilledButton(
                 onPressed: busy || (!sharing && !online) ? null : () => unawaited(setSharing(!sharing)),
                 child: Text(sharing ? '停止接受新连接' : '开启远程协助', style: const TextStyle(fontSize: 21)),
               ),
               const SizedBox(height: 12),
-              const _FixedPasswordPanel(),
               const _DesktopAutostartSwitch(),
-              const _RemoteRestartSwitch(),
+              const _TrustResetPanel(),
               const Text('正在进行的会话可在原生连接窗口中结束。', textAlign: TextAlign.center),
             ] else ...[
               const Text('对方的验证码', style: TextStyle(fontSize: 24)),
@@ -293,7 +288,7 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
                   child: const Text('文件传输', style: TextStyle(fontSize: 20)))),
               ]),
               const SizedBox(height: 12),
-              const Text('电脑使用固定密码；手机需要对方确认。', textAlign: TextAlign.center),
+              const Text('电脑首次确认后自动连接；手机每次确认。', textAlign: TextAlign.center),
             ],
           ]),
         )))),
@@ -304,140 +299,39 @@ class _DesktopLiteHomeState extends State<DesktopLiteHome> {
   }
 }
 
-Widget _connectionValue(BuildContext context, String label, String value,
-    {bool copy = false, Future<void> Function()? edit}) => ListTile(
-  contentPadding: EdgeInsets.zero,
-  title: Text(label),
-  subtitle: Text(value, style: const TextStyle(fontSize: 20)),
-  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-    if (copy) IconButton(tooltip: '复制', onPressed: () => Clipboard.setData(ClipboardData(text: value)), icon: const Icon(Icons.copy)),
-    if (edit != null) TextButton(onPressed: () => unawaited(edit()), child: const Text('设置/更换')),
-  ]),
-);
-
-class _RemoteRestartSwitch extends StatefulWidget {
-  const _RemoteRestartSwitch();
+/// 仅本机可撤销家庭设备授权；不显示、保存或要求用户输入访问密码。
+class _TrustResetPanel extends StatefulWidget {
+  const _TrustResetPanel();
   @override
-  State<_RemoteRestartSwitch> createState() => _RemoteRestartSwitchState();
+  State<_TrustResetPanel> createState() => _TrustResetPanelState();
 }
 
-class _RemoteRestartSwitchState extends State<_RemoteRestartSwitch> {
-  bool? enabled;
+class _TrustResetPanelState extends State<_TrustResetPanel> {
   bool busy = false;
-  @override
-  void initState() {
-    super.initState();
-    unawaited(refresh());
-  }
-  Future<void> refresh() async {
-    try {
-      final v = await mainGetBoolOption('enable-remote-restart');
-      if (mounted) setState(() => enabled = v);
-    } catch (_) {}
-  }
-  Future<void> change(bool value) async {
+  Future<void> resetTrust() async {
+    final yes = await showDialog<bool>(context: context, builder: (ctx) =>
+      AlertDialog(title: const Text('取消所有设备信任？'),
+        content: const Text('之后所有设备首次连接都需要您重新确认。正在进行的协助不会自动结束。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('取消信任')),
+        ]));
+    if (yes != true || !mounted) return;
     setState(() => busy = true);
     try {
-      if (value && (await bind.mainGetCommon(key: 'permanent-password-set') != 'true' || !await DesktopAutostart.enabled())) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先设置固定密码并开启系统级开机自启')));
-        return;
-      }
-      await mainSetBoolOption('enable-remote-restart', value);
-      await refresh();
+      await bind.mainClearTrustedDevices();
+      final list = jsonDecode(await bind.mainGetTrustedDevices());
+      if (list is! List || list.isNotEmpty) throw StateError('Trust not cleared');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已取消设备信任')));
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('无法修改远程重启权限')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('未能确认取消信任，请重试')));
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
   @override
-  Widget build(BuildContext context) => SwitchListTile(
-    contentPadding: EdgeInsets.zero, title: const Text('允许远程重启电脑'),
-    subtitle: const Text('通过已认证的远程会话重启系统'),
-    value: enabled ?? false, onChanged: busy || enabled == null ? null : change);
-}
-
-class _FixedPasswordPanel extends StatefulWidget {
-  const _FixedPasswordPanel();
-  @override
-  State<_FixedPasswordPanel> createState() => _FixedPasswordPanelState();
-}
-
-class _FixedPasswordPanelState extends State<_FixedPasswordPanel> {
-  bool _busy = false;
-  String _state = 'unavailable';
-  String _password = '';
-  Timer? _retry;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_read());
-    _retry = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (!_busy) unawaited(_read());
-    });
-  }
-
-  @override
-  void dispose() {
-    _retry?.cancel();
-    super.dispose();
-  }
-
-  String _randomPassword() {
-    final random = Random.secure();
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-    return List.generate(12, (_) => alphabet[random.nextInt(alphabet.length)]).join();
-  }
-
-  Future<void> _read() async {
-    if (_busy) return;
-    _busy = true;
-    try {
-      if (bind.mainGetOptionSync(key: 'verification-method') != kUsePermanentPassword) {
-        await gFFI.serverModel.setVerificationMethod(kUsePermanentPassword);
-      }
-      var state = await bind.mainGetCommon(key: 'sindre-fixed-password');
-
-      if (mounted) setState(() {
-        _state = state.startsWith('ready:') ? 'ready' : state;
-        _password = _state == 'ready' ? state.substring(6) : '';
-      });
-    } catch (_) {
-      if (mounted) setState(() { _state = 'unavailable'; _password = ''; });
-    } finally {
-      _busy = false;
-    }
-  }
-
-  Future<void> _change() async {
-    if (_busy) return;
-    _busy = true;
-    try {
-      final password = _randomPassword();
-      final confirm = await showDialog<bool>(context: context, builder: (context) =>
-        AlertDialog(title: const Text('设置或更换固定密码？'),
-          content: const Text('固定密码允许受信任的家人无需您每次点击确认即可连接电脑。请妥善保管密码。'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('更换')),
-          ]));
-      if (confirm != true || !mounted) return;
-      final ok = await bind.mainSetPermanentPasswordWithResult(password: password);
-      if (!ok) throw StateError('Password update failed');
-    } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('密码更换失败，请检查共享服务状态')));
-    } finally {
-      _busy = false;
-      if (mounted) unawaited(_read());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => _connectionValue(context, '固定密码',
-    _state == 'ready' ? _password : _state == 'legacy' ? '已设置' : '未设置或准备中…',
-    copy: _state == 'ready', edit: _state == 'ready' || _state == 'legacy' || _state == 'missing' ? _change : null);
+  Widget build(BuildContext context) => TextButton(onPressed: busy ? null : resetTrust,
+    child: const Text('取消所有设备信任'));
 }
 
 class _DesktopAutostartSwitch extends StatefulWidget {
@@ -482,11 +376,6 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
     setState(() { _busy = true; _error = null; });
     try {
       if (value) {
-        if (bind.mainGetOptionSync(key: 'verification-method') != kUsePermanentPassword ||
-            await bind.mainGetCommon(key: 'permanent-password-set') != 'true') {
-          if (mounted) setState(() => _error = '请先设置固定连接密码');
-          return;
-        }
         final installed = Platform.isWindows
             ? await bind.mainGetCommon(key: 'sindre-installed-lite') == 'true'
             : Platform.resolvedExecutable == '/usr/lib/sindredesklite/sindredesklite';
@@ -508,6 +397,7 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
           return;
         }
       }
+      await mainSetBoolOption('enable-remote-restart', value);
       await DesktopAutostart.requestChange(value);
       // 原生安装器可能关闭并重启当前界面；不将发出请求视为安装成功。
       for (var i = 0; i < 15 && mounted; i++) {
@@ -530,7 +420,7 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('系统级开机自启'),
-        subtitle: const Text('需要管理员授权；系统服务在登录前启动'),
+        subtitle: const Text('需要管理员授权；开机自动运行，允许远程重启'),
         value: _enabled ?? false,
         onChanged: _busy || _enabled == null ? null : _change,
       ),

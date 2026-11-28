@@ -8,6 +8,7 @@ on:
       - 'lite/server/**'
       - 'lite/android/**'
       - 'lite/desktop/**'
+      - 'lite/trust.py'
       - 'lite/prepare-android.py'
       - 'lite/build-server.sh'
       - 'lite/test-server.sh'
@@ -228,7 +229,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install Pillow==11.3.0
-          python -m py_compile lite/prepare-android.py lite/android/branding.py
+          python -m py_compile lite/prepare-android.py lite/android/branding.py lite/trust.py
           python lite/prepare-android.py
       - name: Install prerequisites
         run: |
@@ -364,7 +365,7 @@ jobs:
       - name: Prepare desktop source
         run: |
           python -m pip install Pillow==11.3.0
-          python -m py_compile lite/desktop/prepare.py
+          python -m py_compile lite/desktop/prepare.py lite/trust.py
           python lite/desktop/prepare.py
       - name: Install bridge prerequisites
         run: |

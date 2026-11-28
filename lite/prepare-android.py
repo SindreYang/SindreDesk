@@ -117,6 +117,7 @@ def main():
     import sys
     sys.path.insert(0, str(ROOT / "android"))
     import_module("branding").apply(src, ROOT / "android/icon.webp")
+    import_module("trust").apply(src, desktop=False)
     print("Android 候选源码已生成；必须完成 FFI、Rust、Flutter 构建和真机安全验收。")
 
 if __name__ == "__main__":

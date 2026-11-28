@@ -9,8 +9,8 @@ GROUPS = {
         "lite/server", "lite/build-server.sh", "lite/test-server.sh")),
     "android": ("Lite / Android ARM64 compile", (
         "lite/android", "lite/prepare-android.py")),
-    "linux": ("Lite / Linux desktop x64", ("lite/desktop", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
-    "windows": ("Lite / Windows desktop x64", ("lite/desktop", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
+    "linux": ("Lite / Linux desktop x64", ("lite/desktop", "lite/trust.py", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
+    "windows": ("Lite / Windows desktop x64", ("lite/desktop", "lite/trust.py", "lite/android/server.json", "lite/android/icon.webp", "lite/android/lite_home.dart")),
 }
 WORKFLOW = ".github/workflows/server.yml"
 
