@@ -10,6 +10,57 @@ def replace(path: Path, old: str, new: str):
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
+def prefer_direct(client: Path):
+    """保留服务器信令认证，直连成功后不经过中继传输数据。"""
+    # 只保留真实网络限制（代理/WebSocket），不继承历史中继偏好或 /r 标记。
+    replace(client, '''        self.force_relay =
+            config::option2bool("force-always-relay", &self.get_option("force-always-relay"))
+                || force_relay
+                || use_ws()
+                || Config::is_proxy();''',
+            "        self.force_relay = use_ws() || Config::is_proxy();")
+    # 单个信令过程已经同时尝试 TCP、UDP 和 IPv6。
+    # 避免两组各自包含 relay 回退的任务互相抢占，导致中继先完成。
+    source = client.read_text(encoding="utf-8")
+    source, n = re.subn(
+        r"(?ms)^        if udp\.0\.is_none\(\) \{\n.*?(?=^    \}\n\n    async fn _start_inner\()",
+        lambda _: "        fut.await\n", source)
+    if n != 1:
+        raise RuntimeError("Direct connection race anchor changed")
+    client.write_text(source, encoding="utf-8")
+    # 局域网 TCP 优先，给本地握手足够时间。仅当本地 TCP 无法建立才尝试其他直连。
+    replace(client, '''        if is_local || peer_nat_type == NatType::SYMMETRIC {
+            connect_timeout = MIN;''',
+            '''        if is_local {
+            connect_timeout = 1500;
+        } else if peer_nat_type == NatType::SYMMETRIC {
+            connect_timeout = MIN;''')
+    replace(client, '''        let mut connect_futures = Vec::new();
+        let fut = connect_tcp_local(peer, Some(local_addr), connect_timeout);''',
+            '''        if is_local && !interface.is_force_relay() {
+            if let Ok(mut conn) = connect_tcp_local(peer, Some(local_addr), connect_timeout).await {
+                // Authentication failures are never treated as permission to use insecure transport.
+                let pk = Self::secure_connection(peer_id, signed_id_pk.clone(), key, &mut conn).await?;
+                log::info!("Lite LAN direct connection established");
+                return Ok((conn, true, pk, None, "TCP"));
+            }
+        }
+        let mut connect_futures = Vec::new();
+        let fut = connect_tcp_local(peer, Some(local_addr), connect_timeout);''')
+    # 当信令服务器提供 RelayResponse 及可用 IPv6 地址时，先尝试该直连；
+    # 直连失败才创建中继，保留原生 RelayResponse 的其他处理方式。
+    replace(client, '''                                    connect_futures
+                                        .push(udp_nat_connect(s, "IPv6", CONNECT_TIMEOUT).boxed());''',
+            '''                                    if let Ok((mut conn, kcp, typ)) = udp_nat_connect(s, "IPv6", 1500).await {
+                                        let pk = Self::secure_connection(&peer, rr.pk().into(), &key, &mut conn).await?;
+                                        log::info!("Lite IPv6 direct connection established");
+                                        return Ok(((conn, true, pk, kcp, typ), (rr.feedback, rendezvous_server), false));
+                                    }''')
+    # 每次重新评估直连；不因上次中继而缩短下一次直连时间。
+    replace(client, "        let direct_failures = interface.get_lch().read().unwrap().direct_failures;\n        let mut connect_timeout",
+            "        let direct_failures = 0;\n        let mut connect_timeout")
+
+
 def apply(src: Path, desktop: bool):
     # 新字段不影响服务器的 rendezvous 协议；双方均需使用新版 Lite。
     proto = src / "libs/hbb_common/protos/message.proto"
@@ -21,6 +72,7 @@ def apply(src: Path, desktop: bool):
     module.write_text(RUST, encoding="utf-8")
     replace(src / "src/lib.rs", "mod client;", "mod client;\nmod lite_trust;")
     client = src / "src/client.rs"
+    prefer_direct(client)
     # 必须先完成目标服务器签名身份及加密握手，才能发送设备证明。
     # 桌面已有直接 IP 与握手回退限制；Android 同样阻止未认证的连接。
     if not desktop:
