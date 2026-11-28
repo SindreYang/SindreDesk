@@ -56,6 +56,26 @@ def prefer_direct(client: Path):
                                         log::info!("Lite IPv6 direct connection established");
                                         return Ok(((conn, true, pk, kcp, typ), (rr.feedback, rendezvous_server), false));
                                     }''')
+    # IPv6 is attempted above; the remaining single relay future needs no select_ok.
+    replace(client, "                        let mut connect_futures = Vec::new();\n                        if let Some(s) = ipv6.0 {",
+            "                        if let Some(s) = ipv6.0 {")
+    replace(client, '''                        connect_futures.push(
+                            async move {
+                                let conn = fut.await?;
+                                Ok((conn, None, if use_ws() { "WebSocket" } else { "Relay" }))
+                            }
+                            .boxed(),
+                        );
+                        // Run all connection attempts concurrently, return the first successful one
+                        let (conn, kcp, typ) = match select_ok(connect_futures).await {
+                            Ok(conn) => (Ok(conn.0 .0), conn.0 .1, conn.0 .2),
+
+                            Err(e) => (Err(e), None, ""),
+                        };
+                        let mut conn = conn?;''',
+            '''                        let mut conn = fut.await?;
+                        let kcp = None;
+                        let typ = if use_ws() { "WebSocket" } else { "Relay" };''')
     # 每次重新评估直连；不因上次中继而缩短下一次直连时间。
     replace(client, "        let direct_failures = interface.get_lch().read().unwrap().direct_failures;\n        let mut connect_timeout",
             "        let direct_failures = 0;\n        let mut connect_timeout")
