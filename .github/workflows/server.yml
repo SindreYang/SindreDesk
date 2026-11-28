@@ -658,7 +658,8 @@ jobs:
           AppId=SindreDeskLite
           AppName=在一起
           AppVersion=0.1.0
-          DefaultDirName={autopf}\Programs\SindreDeskLite
+          DefaultDirName={autopf}\SindreDeskLite
+          UsePreviousAppDir=no
           DefaultGroupName=在一起
           PrivilegesRequired=admin
           DisableDirPage=yes
@@ -676,8 +677,10 @@ jobs:
           Name: "{group}\在一起"; Filename: "{app}\SindreDeskLite.exe"
           Name: "{autodesktop}\在一起"; Filename: "{app}\SindreDeskLite.exe"
           [UninstallRun]
-          Filename: "{sys}\\sc.exe"; Parameters: "stop SindreDeskLite"; Flags: runhidden waituntilterminated
-          Filename: "{sys}\\sc.exe"; Parameters: "delete SindreDeskLite"; Flags: runhidden waituntilterminated
+          Filename: "{sys}\sc.exe"; Parameters: "stop SindreDeskLite"; Flags: runhidden waituntilterminated
+          Filename: "{sys}\sc.exe"; Parameters: "delete SindreDeskLite"; Flags: runhidden waituntilterminated
+          [UninstallDelete]
+          Type: files; Name: "{commonstartup}\SindreDeskLite Tray.lnk"
           [Run]
           Filename: "{app}\SindreDeskLite.exe"; Description: "启动在一起"; Flags: nowait postinstall skipifsilent
           "@ | Set-Content -Encoding utf8BOM $iss
