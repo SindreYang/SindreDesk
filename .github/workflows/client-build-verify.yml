@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python -m unittest discover -s tests -v
-      - run: bash -n scripts/package-linux-host.sh && bash -n scripts/check-linux-host.sh
+      - run: bash -n scripts/package-linux-host.sh && bash -n scripts/check-linux-host.sh && bash -n scripts/smoke-linux-host.sh
   platform_preflight:
     if: github.event_name == 'release'
     needs: preflight
