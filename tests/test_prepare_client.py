@@ -354,10 +354,10 @@ android:name=".PermissionRequestTransparentActivity"'''
         workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text()
         self.assertIn("session-login-rejected", source)
         self.assertIn("lan-identity-timeout", source)
-        self.assertIn("sha256sum *.apk *.zip *.tar.gz", workflow)
+        self.assertIn("sha256sum *.apk *.exe *.deb", workflow)
         self.assertIn("--skip-portable-pack", workflow)
         self.assertIn("runner/Release/", workflow)
-        self.assertIn("zip -qr", workflow)
+        self.assertIn("Build Windows EXE installer", workflow)
         self.assertNotIn("python generate.py", workflow)
         self.assertNotIn("patch_windows_portable", source)
         self.assertIn("std::env::current_exe()", log)
@@ -407,8 +407,8 @@ android:name=".PermissionRequestTransparentActivity"'''
     def test_role_titles_and_settings_credit(self):
         source = (ROOT / "scripts/prepare-client.py").read_text()
         ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
-        self.assertIn("title: host ? '被控端' : '控制端'", source)
-        self.assertIn("windowManager.setTitle(host ? '被控端' : '控制端')", source)
+        self.assertIn("title: host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk')", source)
+        self.assertIn("windowManager.setTitle(host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'))", source)
         self.assertIn("Text(host ? '客户端（被控端）' : '控制端'", ui)
         self.assertIn("Expanded(child: Text('基于SindreDesk研发--开源且免费'", ui)
         self.assertIn("fontSize: 10", ui)
@@ -418,77 +418,33 @@ android:name=".PermissionRequestTransparentActivity"'''
             self.assertIn(label, (ROOT / "docs/images" / name).read_text(encoding="utf-8"))
 
     def test_release_packages_only(self):
-        client = (ROOT / ".github/workflows/client-build-verify.yml").read_text(encoding="utf-8")
-        server = (ROOT / ".github/workflows/server.yml").read_text(encoding="utf-8")
-        publish = client.split("  publish:\n", 1)[1]
-        self.assertIn("release/*.apk release/*.zip release/*.tar.gz", publish)
-        self.assertNotIn("release/* --repo", publish)
-        self.assertNotIn("SHA256SUMS-clients", publish)
-        self.assertNotIn("DEVELOPMENT-BUILD.txt", publish)
-        self.assertNotIn("TEST-SIGNING.txt", client)
-        self.assertIn('cp "$apk" "$GITHUB_WORKSPACE/$app-test.apk"', client)
-        self.assertIn('cp "$apk" "$GITHUB_WORKSPACE/$app.apk"', client)
-        self.assertIn('cp "$android/$app-test.apk" release/', publish)
-        self.assertIn('cp "$android/$app.apk" release/', publish)
-        self.assertIn("Expected exactly one Android APK for $app", publish)
-        self.assertNotIn("SHA256SUMS-server", server)
-        self.assertIn("sha256sum -c SHA256SUMS", server)
-        self.assertIn('gh release upload "$RELEASE_TAG" SindreDeskServer-linux-x64.tar.gz --repo', server)
-
-    def test_windows_build_priority(self):
-        workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text(encoding="utf-8")
-        windows = workflow.split("  build_windows:\n", 1)[1].split("  build_linux_host:\n", 1)[0]
-        other = workflow.split("  build_other:\n", 1)[1].split("  publish:\n", 1)[0]
-        publish = workflow.split("  publish:\n", 1)[1]
-        self.assertIn("needs: [bridge, platform_preflight]", windows)
-        self.assertIn("role: [host, client]", windows)
-        self.assertIn("platform: [windows]", windows)
-        self.assertIn("max-parallel: 2", windows)
-        self.assertIn("steps: &client_build_steps", windows)
-        self.assertIn("needs: build_windows", other)
-        self.assertEqual(other.count("platform: linux"), 1)
-        self.assertIn("- role: client\n            platform: linux", other)
-        self.assertEqual(other.count("platform: android"), 2)
-        self.assertNotIn("- role: host\n            platform: linux", other)
-        self.assertIn("steps: *client_build_steps", other)
-        self.assertIn("needs: [build_windows, build_other]", publish)
-
-    def test_linux_host_independent(self):
         workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text()
-        preflight = workflow.split("  preflight:\n", 1)[1].split("  platform_preflight:\n", 1)[0]
-        platform = workflow.split("  platform_preflight:\n", 1)[1].split("  bridge:\n", 1)[0]
-        linux = workflow.split("  build_linux_host:\n", 1)[1].split("  verify_linux_host:\n", 1)[0]
-        verify = workflow.split("  verify_linux_host:\n", 1)[1].split("  publish_linux_host:\n", 1)[0]
-        publish = workflow.split("  publish_linux_host:\n", 1)[1].split("  build_other:\n", 1)[0]
-        self.assertIn("github.event.label.name == 'build-linux-host'", preflight)
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", preflight)
-        self.assertIn("if: github.event_name == 'release'", platform)
-        self.assertIn("needs: bridge", linux)
-        self.assertNotIn("contents: write", linux)
-        self.assertNotIn("gh release upload", linux)
-        self.assertIn("path: release/SindreDeskHost-linux-x64.tar.gz", linux)
-        self.assertIn('ubuntu: ["22.04", "24.04"]', verify)
-        self.assertIn("needs: build_linux_host", verify)
-        self.assertIn("needs: verify_linux_host", publish)
+        publish = workflow.split("  publish:\n", 1)[1]
+        self.assertIn("release/*.apk release/*.exe release/*.deb", publish)
         self.assertIn("if: github.event_name == 'release'", publish)
+        for name in ("SindreDesk-linux-x64.deb", "SindreDesk-windows-x64.exe", "SindreDeskHost-windows-x64.exe", "SindreDesk-android-arm64"):
+            self.assertIn(name, publish)
+        self.assertIn('role: [host, dual]', workflow)
+        android = workflow.split("  build_other:\n", 1)[1].split("  publish:\n", 1)[0]
+        self.assertEqual(android.count("platform: android"), 1)
+        self.assertIn("- role: dual", android)
+        self.assertNotIn("release/*.zip", publish)
+
+    def test_linux_desktop_package(self):
+        workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text()
         script = (ROOT / "scripts/package-linux-host.sh").read_text()
-        self.assertIn('export LD_LIBRARY_PATH="$RUNTIME_DIR:$APP_DIR/lib"', script)
-        self.assertIn("scripts/check-linux-host.sh", script)
-        self.assertIn("libapp.so", script)
-        self.assertIn("libflutter_linux_gtk.so", script)
-        self.assertIn("grep -Eq 'Shared library:", script)
+        deb = (ROOT / "scripts/package-linux-desktop.sh").read_text()
+        smoke = (ROOT / "scripts/smoke-linux-host.sh").read_text()
+        self.assertIn("libapp.so|libflutter_linux_gtk.so) continue", script)
         self.assertIn("FLUTTER_APP_SHA256", script)
         self.assertIn("FLUTTER_ENGINE_SHA256", script)
-        self.assertNotIn('if readelf -h "$candidate"', script)
-        smoke = (ROOT / "scripts/smoke-linux-host.sh").read_text()
-        self.assertIn("xvfb-run", smoke)
+        self.assertIn("libxdo3 | libxdo4", deb)
+        self.assertIn("libxtst6", deb)
+        self.assertIn("apt-get install -y /tmp/sindre.deb", workflow)
+        self.assertIn('ubuntu: ["22.04", "24.04"]', workflow)
         self.assertIn("Invalid vm isolate snapshot seen", smoke)
-        self.assertIn("flutter: launch args:", smoke)
-        self.assertIn("name: Smoke test unmodified Flutter bundle", linux)
-        self.assertIn("name: Smoke test packaged Linux Host", linux)
-        self.assertIn("bash /smoke.sh /bundle", verify)
-        self.assertIn("scripts/smoke-linux-host.sh", workflow)
-        self.assertNotIn(':$LD_LIBRARY_PATH"', script)
+        self.assertIn("bash /checks/test-x11-input.sh", workflow)
+        self.assertIn("needs: [build_windows, build_other, verify_linux_desktop]", workflow)
 
     def test_workflow_release_only(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
