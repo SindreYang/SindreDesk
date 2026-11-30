@@ -14,7 +14,7 @@ test -s "$bundle/lib/libapp.so"
 test -s "$bundle/lib/libflutter_linux_gtk.so"
 test -s "$runtime/libstdc++.so.6"
 test -s "$runtime/libgcc_s.so.1"
-bash -n "$bundle/start-sindredesk-host"
+bash -n "$bundle/start-$APP"
 count=0
 consumers=0
 while IFS= read -r -d '' file; do
