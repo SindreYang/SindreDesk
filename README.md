@@ -2,8 +2,8 @@
 
 轻量远程控制工具。无需注册账号，电脑和安卓手机均可使用。
 
-- **客户端（被控端 / Host）**：安装在需要被控制的设备上。
-- **控制端（Client）**：安装在用来操作其他设备的设备上。
+- **被控端（Host）**：允许其他已认证设备连接本机。
+- **控制端（Client）**：连接其他设备。双向安装包通过标题栏切换这两种原有界面，Windows 另有仅被控安装包。
 - **Server（服务器）**：仅在跨网络使用连接码时需要自行部署。
 
 > 当前为开发测试版。新界面和固定密码尚需跨平台构建与真机验收；请勿将其用于未经验证的生产或无人值守场景。
@@ -26,17 +26,18 @@
 
 前往 [版本下载](https://github.com/SindreYang/SindreDesk/releases)，选择对应设备和角色。Release 只上传程序包，调试签名 APK 通过 `-test.apk` 文件名区分，包哈希见 Actions 日志。
 
-| 平台 | 客户端（被控端 / Host） | 控制端（Client） |
+| 平台 | 安装包 | 角色 |
 | --- | --- | --- |
-| Windows 10/11 x64 | SindreDeskHost-windows-x64.zip | SindreDeskClient-windows-x64.zip |
-| Linux x64 | SindreDeskHost-linux-x64.tar.gz | SindreDeskClient-linux-x64.tar.gz |
-| Android ARM64 | SindreDeskHost.apk | SindreDeskClient.apk |
+| Windows 10/11 x64 | SindreDesk-windows-x64.exe | 控制、被控一体 |
+| Windows 10/11 x64 | SindreDeskHost-windows-x64.exe | 仅被控 |
+| Linux x64 | SindreDesk-linux-x64.deb | 控制、被控一体 |
+| Android ARM64 | SindreDesk-android-arm64.apk | 控制、被控一体 |
 
-- Windows：下载 ZIP，完整解压到一个新目录，再双击 `SindreDeskHost.exe` 或 `SindreDeskClient.exe`。请保留同目录的 DLL 和资源文件，不要只复制 EXE。升级时解压到新目录，避免混用旧文件。
-- Linux：Host 推荐运行 `./start-sindredesk-host`，Client 运行 `./sindredesk-client`（必要时先添加执行权限）。Host 包内携带 GCC 13 的 `libstdc++.so.6` 和 `libgcc_s.so.1`，启动脚本会优先加载包内运行库；ELF 本身也写入了相对 RUNPATH，确保服务重启时仍能找到包内运行库。构建基线为 Ubuntu 22.04（glibc 2.35）。GTK 3、GStreamer、音频及 X11/Wayland 等桌面依赖仍由系统提供，不需要升级系统级 C++ 运行库。
-- Android：被控端和控制端桌面名称分别为「SindreDesk 被控端」「SindreDesk 控制端」，应用、圆形、自适应与通知栏图标使用统一 SindreDesk 标识；原版 RustDesk 可独立安装。安装 APK；文件名带 `-test.apk` 表示测试签名，仅供测试。签名不兼容时可能需要先卸载旧版，请先备份配置。
+- Windows：运行对应 EXE 安装程序，默认安装至受保护的 Program Files 目录。双向与仅被控版本不可同时启动被控服务。
+- Linux：执行 `sudo apt install ./SindreDesk-linux-x64.deb`，从应用菜单启动 SindreDesk 或运行 `sindredesk-dual`。兼容 Ubuntu 22.04/24.04 的依赖包名；保留随包 GCC 运行库及 Flutter AOT 完整性。
+- Android：安装双向 APK，使用原有系统权限授权；`-test.apk` 表示测试签名。签名不兼容时可能需要先卸载旧版，升级前备份配置。
 
-未提供 macOS、iOS、32 位 Android 或 ARM64 桌面版本。若该版本没有对应附件，可查看 [构建记录](https://github.com/SindreYang/SindreDesk/actions)；没有成功构建的包暂不可下载。Windows 提供 ZIP 便携版，不是 MSI 安装器。
+未提供 macOS、iOS、32 位 Android 或 ARM64 桌面版本。若该版本没有对应附件，可查看 [构建记录](https://github.com/SindreYang/SindreDesk/actions)；没有成功构建的包暂不可下载。Windows 提供 EXE 安装程序。详见 [统一安装包说明](docs/unified-client-packages.md)。
 
 ## 2. 同一局域网连接（推荐）
 
@@ -88,7 +89,7 @@ chmod +x SindreDeskServer
 
 ## 5. 开机自启与手机权限
 
-- Windows / Linux：在 Host 右上角设置中开启系统级开机自启，按提示完成管理员授权和正式安装。Linux 需先按照 [系统服务指南](docs/deployment.md) 安装。
+- Windows / Linux：进入被控页面，在右上角设置中开启系统级开机自启，并按提示完成管理员授权。安装包已提供系统服务所需文件。
 - Android：系统要求屏幕捕获授权时必须在被控设备确认。锁屏、重启或系统清理后台后可能需要再次授权，不能保证无人值守。
 
 ## 6. 常见问题
@@ -107,7 +108,7 @@ chmod +x SindreDeskServer
 
 ## 7. 连接失败时查看日志
 
-Windows 解压并双击 EXE 后，通常会在 EXE 同级目录生成 `SindreDeskHost.log` 或 `SindreDeskClient.log`。如果目录不可写，会退回到应用日志目录。系统服务可能由不同账户运行，其日志位于安装目录或服务账户的应用日志目录。
+Windows 安装后，应用日志使用独立应用标识，双向版为 SindreDeskDual，仅被控版为 SindreDeskHost；系统服务可能由不同账户运行。
 
 连接失败时，将两端日志中对应时间的内容发给维护人员。日志记录程序启动、端口监听、连接阶段、身份验证和登录结果，不记录密码、私钥或协议消息正文。日志包含局域网地址，请注意保护隐私。
 

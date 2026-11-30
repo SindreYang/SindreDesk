@@ -34,7 +34,7 @@ jobs:
           PRERELEASE: ${{ github.event_name != 'release' || github.event.release.prerelease }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           ENGINE_SHA256: ${{ vars.WINDOWS_ENGINE_SHA256 }}
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ github.event_name == 'release' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           STORE_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_STORE_PASSWORD || '' }}
           KEY_ALIAS: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
           KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
@@ -250,7 +250,7 @@ jobs:
       - name: Configure Android signing
         if: matrix.platform == 'android'
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ github.event_name == 'release' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           STORE_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_STORE_PASSWORD || '' }}
           KEY_ALIAS: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
           KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
