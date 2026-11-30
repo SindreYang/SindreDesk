@@ -694,12 +694,12 @@ def patch_main(text):
     center: true,
     alwaysOnTop: alwaysOnTop,
     titleBarStyle: TitleBarStyle.normal,
-    title: host ? '被控端' : '控制端',
+    title: host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'),
   );''')
     text = replace_once(text, '    await restoreWindowPosition(WindowType.Main);',
         '    // Compact main window: do not restore obsolete oversized bounds.\n    await windowManager.center();')
     text = replace_once(text, '    windowManager.setTitle(getWindowName());',
-        "    windowManager.setTitle(host ? '被控端' : '控制端');")
+        "    windowManager.setTitle(host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'));")
     text = replace_once(text, '    setResizable(!bind.isIncomingOnly());', '    setResizable(true);')
     return text
 
@@ -1044,7 +1044,10 @@ def prepare(source, role):
         patch(source / "src/platform/windows.rs", lambda s: replace_regex(s,
             r'^fn get_valid_subkey\(\) -> String \{\n.*?^\}',
             '''fn get_valid_subkey() -> String {
-    get_subkey(&crate::get_app_name(), false)
+    let name = crate::get_app_name();
+    let installer = get_subkey(&format!("{}_is1", name), false);
+    if !get_reg_of(&installer, "InstallLocation").is_empty() { return installer; }
+    get_subkey(&name, false)
 }'''))
         # Resolve the protected Program Files directory from HKLM, not a user environment variable.
         patch(source / "src/platform/windows.rs", lambda s: replace_regex(s,

@@ -352,13 +352,13 @@ class _SindreHomeState extends State<SindreHome> {
               onPressed: () => setState(() => _showPassword = !_showPassword),
               icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20)))),
         const SizedBox(height: 18),
-        FilledButton(style: FilledButton.styleFrom(
+        Row(children: [Expanded(child: FilledButton(style: FilledButton.styleFrom(
             backgroundColor: const Color(0xFF1769D2), foregroundColor: Colors.white,
             minimumSize: const Size.fromHeight(44),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
           onPressed: _busy ? null : _connect,
-          child: Text(_busy ? '连接中…' : '连接设备')),
-        Align(alignment: Alignment.centerRight, child: PopupMenuButton<String>(
+          child: Text(_busy ? '连接中…' : '连接设备'))),
+        PopupMenuButton<String>(
           enabled: !_busy,
           tooltip: '其他连接方式',
           icon: const Icon(Icons.more_horiz),
@@ -368,7 +368,7 @@ class _SindreHomeState extends State<SindreHome> {
             const PopupMenuItem(value: 'files', child: Text('文件传输')),
             if (isDesktop) const PopupMenuItem(value: 'ssh', child: Text('SSH 隧道')),
           ],
-        )),
+        )]),
       ]), padding: const EdgeInsets.all(16));
   }
 
