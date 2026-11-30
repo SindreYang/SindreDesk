@@ -51,6 +51,23 @@ grep -Fqi 'GCC Runtime Library Exception' "$STDCPP_COPYRIGHT" "$GCC_COPYRIGHT" |
 }
 install -m 0644 "$STDCPP_COPYRIGHT" "$LICENSE_DIR/libstdc++6-copyright"
 install -m 0644 "$GCC_COPYRIGHT" "$LICENSE_DIR/gcc-13-base-copyright"
+
+SOURCE_PACKAGE="$(dpkg-query -W -f='${source:Package}' libstdc++6)"
+SOURCE_VERSION="$(dpkg-query -W -f='${source:Version}' libstdc++6)"
+[[ -n "$SOURCE_PACKAGE" && -n "$SOURCE_VERSION" ]] || {
+  echo "无法确定 GCC 运行库对应的源代码包版本" >&2
+  exit 1
+}
+cat > "$LICENSE_DIR/GCC_RUNTIME_SOURCE.txt" <<SOURCE_NOTICE
+GCC runtime source package
+Package: $SOURCE_PACKAGE
+Version: $SOURCE_VERSION
+Archive: Ubuntu Toolchain Test PPA (Jammy)
+Source package files and checksums:
+https://launchpad.net/~ubuntu-toolchain-r/+archive/ubuntu/test/+sourcefiles/$SOURCE_PACKAGE/$SOURCE_VERSION
+
+This source package corresponds to the bundled libstdc++6 runtime and libgcc_s runtime.
+SOURCE_NOTICE
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$BUNDLE/THIRD_PARTY_NOTICES.md"
 install -m 0644 "$ROOT/deploy/sindredesk-host.service" "$BUNDLE/sindredesk-host.service"
 
