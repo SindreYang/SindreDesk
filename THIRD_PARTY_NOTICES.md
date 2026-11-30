@@ -9,3 +9,6 @@ Windows 自定义 Flutter Engine 来自 RustDesk Engine，当前使用可变下�
 稳定版 Windows 构建强制校验管理员配置的 WINDOWS_ENGINE_SHA256；预发行版未配置时仅记录警告。下载地址仍来自上游可变入口，哈希不匹配即拒绝构建。
 
 0.x 开发版本与预发行版允许暂缺 Windows Engine SHA256，仅用于测试；其他稳定版仍强制校验。
+
+
+Linux Host 发布包额外携带 GCC 13 的 `libstdc++.so.6` 与 `libgcc_s.so.1`。这些 GCC 运行时组件按 GPL-3.0 及 GCC Runtime Library Exception 的适用条款分发；对应的 `COPYING.RUNTIME`、`libstdc++6` 和 `gcc-13-base` 版权文件随包放在 `THIRD_PARTY_LICENSES/`。启动脚本和 ELF 相对 RUNPATH 优先加载包内运行库，不替换系统级 C++ 运行库。

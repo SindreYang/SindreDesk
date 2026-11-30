@@ -33,7 +33,7 @@
 | Android ARM64 | SindreDeskHost.apk | SindreDeskClient.apk |
 
 - Windows：下载 ZIP，完整解压到一个新目录，再双击 `SindreDeskHost.exe` 或 `SindreDeskClient.exe`。请保留同目录的 DLL 和资源文件，不要只复制 EXE。升级时解压到新目录，避免混用旧文件。
-- Linux：解压后运行 `./sindredesk-host` 或 `./sindredesk-client`（必要时先添加执行权限）。
+- Linux：Host 推荐运行 `./start-sindredesk-host`，Client 运行 `./sindredesk-client`（必要时先添加执行权限）。Host 包内携带 GCC 13 的 `libstdc++.so.6` 和 `libgcc_s.so.1`，启动脚本会优先加载包内运行库；ELF 本身也写入了相对 RUNPATH，确保服务重启时仍能找到包内运行库。构建基线为 Ubuntu 22.04（glibc 2.35）。GTK 3、GStreamer、音频及 X11/Wayland 等桌面依赖仍由系统提供，不需要升级系统级 C++ 运行库。
 - Android：被控端和控制端桌面名称分别为「SindreDesk 被控端」「SindreDesk 控制端」，应用、圆形、自适应与通知栏图标使用统一 SindreDesk 标识；原版 RustDesk 可独立安装。安装 APK；文件名带 `-test.apk` 表示测试签名，仅供测试。签名不兼容时可能需要先卸载旧版，请先备份配置。
 
 未提供 macOS、iOS、32 位 Android 或 ARM64 桌面版本。若该版本没有对应附件，可查看 [构建记录](https://github.com/SindreYang/SindreDesk/actions)；没有成功构建的包暂不可下载。Windows 提供 ZIP 便携版，不是 MSI 安装器。

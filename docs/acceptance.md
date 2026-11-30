@@ -31,6 +31,8 @@
 ## 发布
 - 六种客户端构建及服务端集成测试成功。
 - 下载附件并核对 SHA256、APK ABI、包名、签名；桌面解压启动。
+- Linux Host 包含 `lib/runtime/libstdc++.so.6`、`lib/runtime/libgcc_s.so.1` 和运行库许可证；启动脚本与 ELF RUNPATH 优先加载包内运行库，检查插件不再从系统路径解析 `libstdc++.so.6`。
+- 在 Ubuntu 22.04 与 24.04 验证 Host 启动、Flutter 插件加载及 systemd 启动；确认不修改或覆盖系统 `libstdc++.so.6`。其他发行版按 glibc 2.35 及桌面依赖条件单独验证。
 - 调试签名版本不得标记生产稳定版。
 - 核对完整对应源码与许可证。
 

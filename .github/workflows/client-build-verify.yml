@@ -19,7 +19,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check release prerequisites
+      - run: python -m unittest discover -s tests -v
+      - run: bash -n scripts/package-linux-host.sh
+  platform_preflight:
+    needs: preflight
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Windows and Android release prerequisites
         env:
           PRERELEASE: ${{ github.event.release.prerelease }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -38,7 +44,6 @@ jobs:
           if [[ -n "$ENGINE_SHA256" || "$development" != true ]]; then
             [[ "$ENGINE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo 'Windows engine SHA256 missing or invalid'; exit 1; }
           fi
-      - run: python -m unittest discover -s tests -v
   bridge:
     needs: preflight
     runs-on: ubuntu-22.04
@@ -83,7 +88,7 @@ jobs:
           path: upstream/client/bridge/
           if-no-files-found: error
   build_windows:
-    needs: bridge
+    needs: [bridge, platform_preflight]
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -327,18 +332,129 @@ jobs:
             SindreDesk${{ matrix.role == 'host' && 'Host' || 'Client' }}.apk
             SindreDesk${{ matrix.role == 'host' && 'Host' || 'Client' }}-test.apk
           if-no-files-found: error
+  build_linux_host:
+    name: linux / host (Ubuntu 22.04 + bundled libstdc++)
+    needs: bridge
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: upstream/host
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare Host upstream source
+        working-directory: .
+        run: python scripts/prepare-client.py host
+      - uses: actions/download-artifact@v8
+        with:
+          name: sindredesk-ffi-bridge
+          path: upstream/host
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols software-properties-common patchelf
+      - name: Install GCC 13 runtime toolchain
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y gcc-13 g++-13
+          echo "CC=gcc-13" >> "$GITHUB_ENV"
+          echo "CXX=g++-13" >> "$GITHUB_ENV"
+          runtime="$(realpath "$(g++-13 -print-file-name=libstdc++.so.6)")"
+          strings "$runtime" | grep -Fxq GLIBCXX_3.4.32
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+        with:
+          workspaces: |
+            upstream/host -> target
+          key: linux-host-ubuntu22-gcc13
+      - name: Apply pinned upstream Flutter SDK patch
+        run: |
+          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          sdk="$(dirname "$(dirname "$(command -v flutter)")")"
+          git -C "$sdk" apply "$patch"
+      - name: Analyze SindreDesk UI
+        run: |
+          cd flutter
+          flutter pub get
+          dart analyze lib/sindre/sindre_home.dart
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@v9
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+      - name: Install vcpkg at upstream baseline
+        run: |
+          root="$RUNNER_TEMP/sindre-vcpkg"
+          git init "$root"
+          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
+          git -C "$root" fetch --depth 1 origin "$VCPKG_COMMIT"
+          git -C "$root" fetch --unshallow origin "$VCPKG_COMMIT"
+          git -C "$root" checkout --detach "$VCPKG_COMMIT"
+          bash "$root/bootstrap-vcpkg.sh" -disableMetrics
+          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
+      - name: Install Linux codec dependencies
+        env:
+          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
+      - name: Compile Linux x64 Host
+        run: |
+          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
+          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
+          cd flutter
+          flutter pub get
+          flutter build linux --release
+          bundle=build/linux/x64/release/bundle
+          test -x "$bundle/sindredesk-host"
+          test -s "$bundle/lib/librustdesk.so"
+      - name: Package Host with bundled C++ runtime
+        working-directory: .
+        run: |
+          mkdir -p release
+          bash scripts/package-linux-host.sh upstream/host/flutter/build/linux/x64/release/bundle release/SindreDeskHost-linux-x64.tar.gz
+          sha256sum release/SindreDeskHost-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SindreDesk-host-linux-x64-ci
+          path: upstream/host/flutter/build/linux/x64/release/bundle/
+          if-no-files-found: error
+      - name: Publish Linux Host release asset
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" release/SindreDeskHost-linux-x64.tar.gz --repo "$GH_REPO" --clobber
   build_other:
     needs: build_windows
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        role: [host, client]
-        platform: [linux, android]
         include:
-          - platform: linux
+          - role: client
+            platform: linux
             os: ubuntu-24.04
-          - platform: android
+          - role: host
+            platform: android
+            os: ubuntu-24.04
+          - role: client
+            platform: android
             os: ubuntu-24.04
     name: ${{ matrix.platform }} / ${{ matrix.role }}
     runs-on: ${{ matrix.os }}
@@ -366,8 +482,10 @@ jobs:
           mkdir release
           for role in host client; do
             case "$role" in host) app=SindreDeskHost;; client) app=SindreDeskClient;; esac
-            chmod +x "packages/SindreDesk-$role-linux-x64-ci/sindredesk-$role"
-            tar -C "packages/SindreDesk-$role-linux-x64-ci" -czf "release/$app-linux-x64.tar.gz" .
+            if [[ "$role" == client ]]; then
+              chmod +x "packages/SindreDesk-client-linux-x64-ci/sindredesk-client"
+              tar -C "packages/SindreDesk-client-linux-x64-ci" -czf "release/$app-linux-x64.tar.gz" .
+            fi
             (cd "packages/SindreDesk-$role-windows-x64-ci" && zip -qr "../../release/$app-windows-x64.zip" .)
             android="packages/SindreDesk-$role-android-arm64-ci"
             # APK 在构建阶段已经按签名类型命名；每个角色必须恰好一个包。
