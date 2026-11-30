@@ -7,7 +7,7 @@
 - `.github/workflows/client-build-verify.yml`：生成共享 Flutter Rust Bridge；独立构建 Linux x64 Host；构建 Windows Host/Client、Linux Client 和 Android Host/Client。
 - `.github/workflows/server.yml`：Go race 测试、vet、Linux x64 编译、真实进程集成测试和服务端产物上传。
 
-仅正式发布 GitHub Release（包括已发布的预发行版）时触发；普通 push、PR 更新及合并 main 不触发。草稿 Release 不触发。发布前使用未占用的新 Tag，基于最新 main 提交。失败任务的旧版本重跑不会包含新提交。
+正式发布 GitHub Release（包括已发布的预发行版）时触发全平台构建；普通 push、PR 更新及合并 main 不触发。客户端支持手动 Run workflow（仅 Linux Host）及同仓库 PR 显式添加 `build-linux-host` 标签触发（仅 Linux Host）；两者只上传 Artifact，不发布 Release。草稿 Release 不触发。发布前使用未占用的新 Tag，基于最新 main 提交。失败任务的旧版本重跑不会包含新提交。
 
 | Artifacts 名称 | 内容 |
 | --- | --- |
@@ -15,11 +15,11 @@
 | SindreDesk-client-android-arm64-ci | SindreDeskClient.apk |
 | SindreDesk-host-windows-x64-ci | Windows Host 完整运行目录 |
 | SindreDesk-client-windows-x64-ci | Windows Client 完整运行目录 |
-| SindreDesk-host-linux-x64-ci | Linux Host 完整运行目录 |
+| SindreDesk-host-linux-x64-ci | SindreDeskHost-linux-x64.tar.gz（保留执行权限） |
 | SindreDesk-client-linux-x64-ci | Linux Client 完整运行目录 |
 | SindreDeskServer-linux-x64-ci | 服务端二进制与 SHA256SUMS |
 
-客户端工作流先运行单元测试并生成共享 Bridge。Linux x64 Host 使用独立 Job，在 Ubuntu 22.04 上以 GCC 13 构建，不等待 Windows/Android 的签名与引擎预检；该 Job 将 `libstdc++.so.6`、`libgcc_s.so.1` 和对应许可证打入 Host 包，并通过启动脚本及 ELF RUNPATH 优先加载包内运行库，成功后独立上传 Linux Host Release 附件。Windows Host / Client 并行构建（最多两项）；两项均成功后才启动 Linux Client 与 Android Host / Client（三项中最多两项并行）。其他平台全部通过后由最终发布 Job 上传 Windows ZIP、Linux Client tar.gz 和 APK。服务端独立通过测试后上传服务端附件。Release 仅上传程序包（ZIP、tar.gz、APK），不生成独立 SHA256SUMS 或开发/签名说明文本附件；包哈希保留在 Actions 日志中，服务端压缩包内部保留二进制校验文件 SHA256SUMS。下载前确认对应任务成功，调试签名 APK 仅供测试。未配置正式签名的 0.x 开发版或预发行版 APK 使用调试签名，构建阶段直接将调试签名 APK 命名为 -test.apk，不再生成签名标记文本文件；其他稳定版必须使用正式签名。构建检查 APK 签名、角色包名及 arm64-v8a 原生库。
+客户端工作流先运行单元测试并生成共享 Bridge。Linux x64 Host 使用独立 Job，在 Ubuntu 22.04 上以 GCC 13 构建，不等待 Windows/Android 的签名与引擎预检；该 Job 将 `libstdc++.so.6`、`libgcc_s.so.1` 和对应许可证打入 Host 包，并通过启动脚本及 ELF RUNPATH 优先加载包内运行库，通过干净 Ubuntu 22.04/24.04 容器动态依赖及 glibc 版本检查后，Release 事件独立上传 Linux Host 附件。Windows Host / Client 并行构建（最多两项）；两项均成功后才启动 Linux Client 与 Android Host / Client（三项中最多两项并行）。其他平台全部通过后由最终发布 Job 上传 Windows ZIP、Linux Client tar.gz 和 APK。服务端独立通过测试后上传服务端附件。Release 仅上传程序包（ZIP、tar.gz、APK），不生成独立 SHA256SUMS 或开发/签名说明文本附件；包哈希保留在 Actions 日志中，服务端压缩包内部保留二进制校验文件 SHA256SUMS。下载前确认对应任务成功，调试签名 APK 仅供测试。未配置正式签名的 0.x 开发版或预发行版 APK 使用调试签名，构建阶段直接将调试签名 APK 命名为 -test.apk，不再生成签名标记文本文件；其他稳定版必须使用正式签名。构建检查 APK 签名、角色包名及 arm64-v8a 原生库。
 
 ## 8. 开发与验收
 

@@ -2,6 +2,9 @@ name: Client build verification
 on:
   release:
     types: [published]
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
 permissions:
   contents: read
 concurrency:
@@ -14,14 +17,16 @@ env:
   CARGO_INCREMENTAL: "0"
 jobs:
   preflight:
+    if: github.event_name != 'pull_request' || (github.event.label.name == 'build-linux-host' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: python -m unittest discover -s tests -v
-      - run: bash -n scripts/package-linux-host.sh
+      - run: bash -n scripts/package-linux-host.sh && bash -n scripts/check-linux-host.sh
   platform_preflight:
+    if: github.event_name == 'release'
     needs: preflight
     runs-on: ubuntu-latest
     steps:
@@ -337,8 +342,6 @@ jobs:
     needs: bridge
     runs-on: ubuntu-22.04
     timeout-minutes: 120
-    permissions:
-      contents: write
     defaults:
       run:
         shell: bash
@@ -366,7 +369,7 @@ jobs:
           echo "CC=gcc-13" >> "$GITHUB_ENV"
           echo "CXX=g++-13" >> "$GITHUB_ENV"
           runtime="$(realpath "$(g++-13 -print-file-name=libstdc++.so.6)")"
-          strings "$runtime" | grep -Fxq GLIBCXX_3.4.32
+          strings "$runtime" | grep -Fx GLIBCXX_3.4.32 >/dev/null
       - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
         with:
           toolchain: ${{ env.RUST_VERSION }}
@@ -430,10 +433,54 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: SindreDesk-host-linux-x64-ci
-          path: upstream/host/flutter/build/linux/x64/release/bundle/
+          path: release/SindreDeskHost-linux-x64.tar.gz
           if-no-files-found: error
+  verify_linux_host:
+    name: Linux Host dependencies / Ubuntu ${{ matrix.ubuntu }}
+    needs: build_linux_host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["22.04", "24.04"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: SindreDesk-host-linux-x64-ci
+          path: release
+      - name: Verify archive in clean Ubuntu without toolchain PPA
+        env:
+          UBUNTU_VERSION: ${{ matrix.ubuntu }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/host-smoke"
+          tar -xzf release/SindreDeskHost-linux-x64.tar.gz -C "${RUNNER_TEMP}/host-smoke"
+          docker run --rm \
+            --mount "type=bind,src=${RUNNER_TEMP}/host-smoke,dst=/bundle,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/check-linux-host.sh,dst=/check.sh,readonly" \
+            "ubuntu:$UBUNTU_VERSION" bash -ec '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends binutils libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev
+              bash /check.sh /bundle
+            '
+  publish_linux_host:
+    name: Publish verified Linux Host
+    if: github.event_name == 'release'
+    needs: verify_linux_host
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: SindreDesk-host-linux-x64-ci
+          path: release
       - name: Publish Linux Host release asset
-        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
