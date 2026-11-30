@@ -464,6 +464,15 @@ android:name=".PermissionRequestTransparentActivity"'''
         script = (ROOT / "scripts/package-linux-host.sh").read_text()
         self.assertIn('export LD_LIBRARY_PATH="$RUNTIME_DIR:$APP_DIR/lib"', script)
         self.assertIn("scripts/check-linux-host.sh", script)
+        self.assertIn("libapp.so", script)
+        self.assertIn("libflutter_linux_gtk.so", script)
+        self.assertIn("grep -Eq 'Shared library:", script)
+        self.assertNotIn("patchelf --set-rpath '$ORIGIN/runtime:$ORIGIN' \"$candidate\"\n  fi\ndone", script)
+        smoke = (ROOT / "scripts/smoke-linux-host.sh").read_text()
+        self.assertIn("xvfb-run", smoke)
+        self.assertIn("Invalid vm isolate snapshot seen", smoke)
+        self.assertIn("flutter: launch args:", smoke)
+        self.assertIn("scripts/smoke-linux-host.sh", workflow)
         self.assertNotIn(':$LD_LIBRARY_PATH"', script)
 
     def test_workflow_release_only(self):

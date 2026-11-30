@@ -17,6 +17,14 @@ BUNDLE="$(cd "$BUNDLE_INPUT" && pwd)"
 BINARY="$BUNDLE/sindredesk-host"
 [[ -x "$BINARY" ]] || { echo "缺少 Host 可执行文件: $BINARY" >&2; exit 1; }
 [[ -s "$BUNDLE/lib/librustdesk.so" ]] || { echo "缺少 RustDesk 原生库" >&2; exit 1; }
+[[ -s "$BUNDLE/lib/libapp.so" && -s "$BUNDLE/lib/libflutter_linux_gtk.so" ]] || {
+  echo "缺少 Flutter AOT snapshot 或 Flutter engine" >&2
+  exit 1
+}
+# Flutter AOT snapshot / engine are a matched pair. Never rewrite their ELF
+# program headers: patchelf on libapp.so can invalidate Dart VM snapshot loading.
+FLUTTER_APP_SHA256="$(sha256sum "$BUNDLE/lib/libapp.so" | awk '{print $1}')"
+FLUTTER_ENGINE_SHA256="$(sha256sum "$BUNDLE/lib/libflutter_linux_gtk.so" | awk '{print $1}')"
 
 command -v gcc-13 >/dev/null
 command -v g++-13 >/dev/null
@@ -69,10 +77,23 @@ patchelf --set-rpath '$ORIGIN/lib/runtime:$ORIGIN/lib' "$BINARY"
 patchelf --set-rpath '$ORIGIN' "$RUNTIME_DIR/libstdc++.so.6"
 patchelf --set-rpath '$ORIGIN' "$RUNTIME_DIR/libgcc_s.so.1"
 while IFS= read -r -d '' candidate; do
-  if readelf -h "$candidate" >/dev/null 2>&1; then
+  dynamic="$(readelf -d "$candidate" 2>/dev/null || true)"
+  # Only C++ consumers need the bundled runtime. Do not patchelf libapp.so
+  # or libflutter_linux_gtk.so: Flutter's AOT snapshot and engine must remain
+  # byte-for-byte identical to the matched output of flutter build.
+  if grep -Eq 'Shared library: \[(libstdc\+\+\.so\.6|libgcc_s\.so\.1)\]' <<< "$dynamic"; then
     patchelf --set-rpath '$ORIGIN/runtime:$ORIGIN' "$candidate"
   fi
 done < <(find "$BUNDLE/lib" -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) -print0)
+
+[[ "$(sha256sum "$BUNDLE/lib/libapp.so" | awk '{print $1}')" == "$FLUTTER_APP_SHA256" ]] || {
+  echo "Flutter AOT snapshot was modified during packaging" >&2
+  exit 1
+}
+[[ "$(sha256sum "$BUNDLE/lib/libflutter_linux_gtk.so" | awk '{print $1}')" == "$FLUTTER_ENGINE_SHA256" ]] || {
+  echo "Flutter engine was modified during packaging" >&2
+  exit 1
+}
 
 LAUNCHER="$BUNDLE/start-sindredesk-host"
 cat > "$LAUNCHER" <<'LAUNCHER_SCRIPT'

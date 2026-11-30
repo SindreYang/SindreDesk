@@ -360,7 +360,7 @@ jobs:
       - name: Install Linux native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols software-properties-common patchelf
+          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols software-properties-common patchelf xvfb xauth fontconfig fonts-dejavu-core libgl1-mesa-dri libglx-mesa0
       - name: Install GCC 13 runtime toolchain
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
@@ -424,12 +424,21 @@ jobs:
           bundle=build/linux/x64/release/bundle
           test -x "$bundle/sindredesk-host"
           test -s "$bundle/lib/librustdesk.so"
+      - name: Smoke test unmodified Flutter bundle
+        working-directory: .
+        run: |
+          bundle=upstream/host/flutter/build/linux/x64/release/bundle
+          runtime_dir="$(dirname "$(realpath "$(g++-13 -print-file-name=libstdc++.so.6)")")"
+          LD_LIBRARY_PATH="$runtime_dir:$bundle/lib" bash scripts/smoke-linux-host.sh "$bundle"
       - name: Package Host with bundled C++ runtime
         working-directory: .
         run: |
           mkdir -p release
           bash scripts/package-linux-host.sh upstream/host/flutter/build/linux/x64/release/bundle release/SindreDeskHost-linux-x64.tar.gz
           sha256sum release/SindreDeskHost-linux-x64.tar.gz
+      - name: Smoke test packaged Linux Host
+        working-directory: .
+        run: bash scripts/smoke-linux-host.sh upstream/host/flutter/build/linux/x64/release/bundle
       - uses: actions/upload-artifact@v7
         with:
           name: SindreDesk-host-linux-x64-ci
@@ -462,11 +471,14 @@ jobs:
           docker run --rm \
             --mount "type=bind,src=${RUNNER_TEMP}/host-smoke,dst=/bundle,readonly" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/check-linux-host.sh,dst=/check.sh,readonly" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE/scripts/smoke-linux-host.sh,dst=/smoke.sh,readonly" \
             "ubuntu:$UBUNTU_VERSION" bash -ec '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends binutils libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev
+              apt-get install -y --no-install-recommends binutils libgtk-3-dev libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev xvfb xauth fontconfig fonts-dejavu-core libgl1-mesa-dri libglx-mesa0
+              fc-cache -f
               bash /check.sh /bundle
+              bash /smoke.sh /bundle
             '
   publish_linux_host:
     name: Publish verified Linux Host
