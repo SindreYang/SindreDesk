@@ -44,7 +44,7 @@ jobs:
           fetch 15385901344 815de63e59572315287596b35916e50f2b7130f74fb03ded9fb01cf4d6c20e30 SindreDesk-linux-x64.deb be1417a8765e560997748f812792533dba5d725613f55729144a5b66e5542aee
           fetch 15370699528 1dd6e993822592c3c33239a0427fe5f453b4e34ff578cda8eef6bff8fa6ed1c1 SindreDesk-windows-x64.exe 49cf9df6b0d58c2c55f71925cd443028197fd0e636687e9eb3a09eb7695a7eec
           fetch 15372700501 1eacb136549313d6833c0b8af8dfdfef2a98b9f869958af3b7122470b386d068 SindreDeskHost-windows-x64.exe c1781b408b097d5e62fbc66ca29456b4e7a00951f1918ff723a861514013b6bc
-          fetch 15370009818 fe7d174ec61b0aacf73d88fac52798681f354ea602f635447516d9f7c0924 SindreDesk-android-arm64-test.apk ""
+          fetch 15370009818 fe7d174ec61b0aacf73d88fac52798686781f354ea602f635447516d9f7c0924 SindreDesk-android-arm64-test.apk ""
           (cd release && sha256sum *.deb *.exe *.apk)
       - name: Create and publish the four verified packages
         env:
