@@ -39,10 +39,10 @@ def patch(path, transform):
 
 def patch_config(text, role):
     host = role == "host"
-    name = "SindreDesk Host" if host else "SindreDesk Client"
+    name = "SindreDesk Host" if host else "SindreDesk Client" if role == "client" else "SindreDesk"
     for function, value in [
         ("is_incoming_only", host),
-        ("is_outgoing_only", not host),
+        ("is_outgoing_only", role == "client"),
         ("is_disable_ab", True),
         ("is_disable_account", True),
     ]:
@@ -53,6 +53,10 @@ def patch_config(text, role):
         (if cfg!(target_os = "windows") { "SindreDeskHost" }
         else if cfg!(target_os = "linux") { "sindredesk-host" }
         else { "SindreDesk Host" }).to_owned());''' if host else
+        '''    pub static ref APP_NAME: RwLock<String> = RwLock::new(
+        (if cfg!(target_os = "windows") { "SindreDeskDual" }
+        else if cfg!(target_os = "linux") { "sindredesk-dual" }
+        else { "SindreDesk" }).to_owned());''' if role == "dual" else
         f'    pub static ref APP_NAME: RwLock<String> = RwLock::new("{name}".to_owned());')
     text = replace_regex(text,
         r'^    pub static ref APP_NAME: RwLock<String> = [^;]+;', app_name)
@@ -135,17 +139,17 @@ def patch_legacy_host_config(text):
 def patch_host_password_policy(text):
     text = replace_once(text, 'fn verification_method() -> VerificationMethod {',
         '''fn verification_method() -> VerificationMethod {
-    if crate::config::is_incoming_only() {
+    if !crate::config::is_outgoing_only() {
         return VerificationMethod::OnlyUsePermanentPassword;
     }''')
     text = replace_once(text, 'pub fn approve_mode() -> ApproveMode {',
         '''pub fn approve_mode() -> ApproveMode {
-    if crate::config::is_incoming_only() {
+    if !crate::config::is_outgoing_only() {
         return ApproveMode::Password;
     }''')
     return replace_once(text, 'pub fn hide_cm() -> bool {',
         '''pub fn hide_cm() -> bool {
-    if crate::config::is_incoming_only() {
+    if !crate::config::is_outgoing_only() {
         return false;
     }''')
 
@@ -186,7 +190,7 @@ fn sindre_decrypt_password(cipher: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn sindre_password_state() -> String {
-    if !config::is_incoming_only() {
+    if config::is_outgoing_only() {
         return "unavailable".to_owned();
     }
     // A failed desktop IPC query is not evidence that the password is unset.
@@ -224,7 +228,7 @@ fn sindre_password_state() -> String {
 }
 
 pub fn main_set_permanent_password_with_result(password: String) -> bool {
-    if !config::is_incoming_only() || password.is_empty() {
+    if config::is_outgoing_only() || password.is_empty() {
         return false;
     }
     // Only the local GUI cache is reversible; native authentication keeps its salted hash.
@@ -550,7 +554,7 @@ def patch_lan_status_ipc(text):
 def patch_lan_status_ffi(text):
     return replace_once(text, 'pub fn main_get_common(key: String) -> String {',
         '''pub fn main_get_common(key: String) -> String {
-    if key == "sindre-lan-status" && config::is_incoming_only() {
+    if key == "sindre-lan-status" && !config::is_outgoing_only() {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         return crate::rendezvous_mediator::sindre_lan_status();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -626,7 +630,7 @@ def patch_remember_connections(text):
     # 原生 handle_peer_info 在认证成功后才持久化加盐密码哈希。
     text = replace_once(text,
         '        self.remember = !config.password.is_empty();',
-        '        self.remember = config::is_outgoing_only() || !config.password.is_empty();')
+        '        self.remember = !config::is_incoming_only() || !config.password.is_empty();')
     return replace_once(text,
         '''    } else if err == LOGIN_MSG_PASSWORD_WRONG {
         lc.write().unwrap().password = Default::default();
@@ -635,7 +639,7 @@ def patch_remember_connections(text):
         {
             let mut handler = lc.write().unwrap();
             let mut saved = handler.load_config();
-            if config::is_outgoing_only() && !saved.password.is_empty()
+            if !config::is_incoming_only() && !saved.password.is_empty()
                 && saved.password == handler.password {
                 saved.password.clear();
                 handler.save_config(saved);
@@ -690,12 +694,12 @@ def patch_main(text):
     center: true,
     alwaysOnTop: alwaysOnTop,
     titleBarStyle: TitleBarStyle.normal,
-    title: host ? '被控端' : '控制端',
+    title: host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'),
   );''')
     text = replace_once(text, '    await restoreWindowPosition(WindowType.Main);',
         '    // Compact main window: do not restore obsolete oversized bounds.\n    await windowManager.center();')
     text = replace_once(text, '    windowManager.setTitle(getWindowName());',
-        "    windowManager.setTitle(host ? '被控端' : '控制端');")
+        "    windowManager.setTitle(host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'));")
     text = replace_once(text, '    setResizable(!bind.isIncomingOnly());', '    setResizable(true);')
     return text
 
@@ -900,7 +904,7 @@ def patch_android_icons(source):
 
 
 def patch_android_manifest(text, role):
-    label = "SindreDesk 被控端" if role == "host" else "SindreDesk 控制端"
+    label = "SindreDesk 被控端" if role == "host" else "SindreDesk 控制端" if role == "client" else "SindreDesk"
     text = replace_once(text, 'android:label="RustDesk"', f'android:label="{label}"')
     text = replace_once(text, 'android:label="RustDesk Input"', 'android:label="SindreDesk 远程触控"')
     text = replace_once(text, 'android:roundIcon="@mipmap/ic_launcher"',
@@ -997,7 +1001,7 @@ def patch_lan_trust_session(text):
 def patch_lan_trust_ffi(text):
     return replace_once(text, 'pub fn main_get_common(key: String) -> String {',
         '''pub fn main_get_common(key: String) -> String {
-    if key == "sindre-clear-lan-trust" && config::is_outgoing_only() {
+    if key == "sindre-clear-lan-trust" && !config::is_incoming_only() {
         return crate::sindre_trust::clear().is_ok().to_string();
     }''')
 
@@ -1011,7 +1015,7 @@ pub(crate) async fn create_plain_lan_connection(
     mut stream: Stream,
     addr: SocketAddr,
 ) -> ResultType<()> {
-    if !hbb_common::config::is_incoming_only()
+    if hbb_common::config::is_outgoing_only()
         || !crate::sindre_lan_compat::enabled()
         || !crate::sindre_lan_compat::private_address(addr)
     {
@@ -1035,12 +1039,15 @@ def prepare(source, role):
     patch(source / "src/flutter_ffi.rs", patch_lan_trust_ffi)
     shutil.copy2(ROOT / "client/native/sindre_trust.rs", source / "src/sindre_trust.rs")
     patch(source / "src/common.rs", patch_common)
-    if role == "host":
+    if role != "client":
         # Do not discover or reuse a legacy RustDesk installation.
         patch(source / "src/platform/windows.rs", lambda s: replace_regex(s,
             r'^fn get_valid_subkey\(\) -> String \{\n.*?^\}',
             '''fn get_valid_subkey() -> String {
-    get_subkey(&crate::get_app_name(), false)
+    let name = crate::get_app_name();
+    let installer = get_subkey(&format!("{}_is1", name), false);
+    if !get_reg_of(&installer, "InstallLocation").is_empty() { return installer; }
+    get_subkey(&name, false)
 }'''))
         # Resolve the protected Program Files directory from HKLM, not a user environment variable.
         patch(source / "src/platform/windows.rs", lambda s: replace_regex(s,
@@ -1060,7 +1067,7 @@ def prepare(source, role):
             'format!("install -d -m 700 {} && install -m 600 {} {} && install -m 600 {} {} &&", dst, src1, dst, src2, dst)'))
 
     patch(source / "src/flutter_ffi.rs", patch_android_native)
-    if role == "host":
+    if role != "client":
         patch(source / "libs/hbb_common/src/password_security.rs", patch_host_password_policy)
         patch(source / "src/flutter_ffi.rs", patch_fixed_password)
         patch(source / "src/flutter_ffi.rs", lambda s: replace_once(s,
@@ -1068,7 +1075,7 @@ def prepare(source, role):
             '''pub fn main_get_common(key: String) -> String {
     if key == "sindre-installed-host" {
         #[cfg(target_os = "windows")]
-        return (config::is_incoming_only() && crate::platform::is_cur_exe_the_installed()).to_string();
+        return (!config::is_outgoing_only() && crate::platform::is_cur_exe_the_installed()).to_string();
         #[cfg(not(target_os = "windows"))]
         return false.to_string();
     }'''))
@@ -1088,7 +1095,7 @@ def prepare(source, role):
     patch(source / "src/rendezvous_mediator.rs", patch_lan_status)
     patch(source / "src/lan.rs", patch_lan)
     patch(source / "src/lan.rs", patch_lan_ports)
-    if role == "host":
+    if role != "client":
         patch(source / "src/ipc.rs", patch_lan_status_ipc)
         patch(source / "src/flutter_ffi.rs", patch_lan_status_ffi)
     shutil.copy2(ROOT / "client/native/sindre_diag.rs", source / "src/sindre_diag.rs")
@@ -1121,7 +1128,7 @@ def prepare(source, role):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("role", choices=["host", "client"])
+    parser.add_argument("role", choices=["host", "client", "dual"])
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     output = (args.output or ROOT / "upstream" / args.role).resolve()
