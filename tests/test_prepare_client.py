@@ -20,10 +20,20 @@ class PrepareClientTests(unittest.TestCase):
         self.assertEqual(module.replace_regex("a", "^a$", r"$&\\1"), r"$&\\1")
 
     def test_android_roles(self):
-        for role in ("host", "client"):
+        for role in ("host", "client", "dual"):
             text = module.patch_gradle('applicationId "com.carriez.flutter_hbb"', role)
             self.assertIn(f'com.sindre.desk.{role}', text)
             self.assertIn('abiFilters "arm64-v8a"', text)
+
+    def test_dual_role_foundation(self):
+        source = (ROOT / "scripts/prepare-client.py").read_text()
+        ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
+        self.assertIn('("is_outgoing_only", role == "client")', source)
+        self.assertIn('choices=["host", "client", "dual"]', source)
+        self.assertIn("bool get dual => !bind.isIncomingOnly() && !bind.isOutgoingOnly()", ui)
+        self.assertIn("isFileTransfer: files, isTcpTunneling: ssh", ui)
+        self.assertIn("if (canHost)", ui)
+        self.assertIn("if (canControl)", ui)
 
     def test_native_guard(self):
         source = ('pub fn main_start_service() {\n}\n'
@@ -235,7 +245,7 @@ if p.cmd == "pong" {
         lc.write().unwrap().password = Default::default();
         interface.msgbox("re-input-password", err, "Do you want to enter again?", "");'''
         result = module.patch_remember_connections(source)
-        self.assertIn("self.remember = config::is_outgoing_only()", result)
+        self.assertIn("self.remember = !config::is_incoming_only()", result)
         self.assertIn("saved.password == handler.password", result)
         self.assertIn("saved.password.clear()", result)
         self.assertIn("handler.save_config(saved)", result)

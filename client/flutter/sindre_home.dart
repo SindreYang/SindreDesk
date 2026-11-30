@@ -114,7 +114,11 @@ class _SindreHomeState extends State<SindreHome> {
   Timer? _lanStatusTimer;
   String _message = '';
 
-  bool get host => bind.isIncomingOnly();
+  bool _showHost = true;
+  bool get dual => !bind.isIncomingOnly() && !bind.isOutgoingOnly();
+  bool get canHost => !bind.isOutgoingOnly();
+  bool get canControl => !bind.isIncomingOnly();
+  bool get host => bind.isIncomingOnly() || (dual && _showHost);
   bool get configured =>
       validServer(bind.mainGetOptionSync(key: 'custom-rendezvous-server')) &&
       validPublicKey(bind.mainGetOptionSync(key: 'key'));
@@ -122,7 +126,7 @@ class _SindreHomeState extends State<SindreHome> {
   @override
   void initState() {
     super.initState();
-    if (host) {
+    if (canHost) {
       // 保留原生连接管理窗口，确保桌面被控者可断开会话。
       gFFI.serverModel.hideCm = false;
       unawaited(gFFI.serverModel.setApproveMode('password'));
@@ -130,13 +134,13 @@ class _SindreHomeState extends State<SindreHome> {
       unawaited(_readLanStatus());
       _lanStatusTimer = Timer.periodic(const Duration(seconds: 3), (_) => _readLanStatus());
     }
-    if (!host) {
+    if (canControl) {
       _scanLan();
       bind.mainLoadRecentPeers();
       _recentTimer = Timer.periodic(const Duration(seconds: 4), (_) => bind.mainLoadRecentPeers());
       _lanScanTimer = Timer.periodic(const Duration(seconds: 15), (_) => _scanLan());
     }
-    if (host && isDesktop) {
+    if (canHost && isDesktop) {
       gFFI.serverModel.fetchID();
       _timer = Timer.periodic(const Duration(seconds: 2), (_) {
         gFFI.serverModel.fetchID();
@@ -157,7 +161,7 @@ class _SindreHomeState extends State<SindreHome> {
   }
 
   Future<void> _readLanStatus() async {
-    if (!mounted || _checkingLan || !host) return;
+    if (!mounted || _checkingLan || !canHost) return;
     _checkingLan = true;
     try {
       final status = await bind.mainGetCommon(key: 'sindre-lan-status');
@@ -183,7 +187,7 @@ class _SindreHomeState extends State<SindreHome> {
   void _onIdChanged(String value) => setState(() => _message = '');
 
   void _scanLan() {
-    if (!mounted || host) return;
+    if (!mounted || !canControl) return;
     bind.mainDiscover();
   }
 
@@ -192,8 +196,8 @@ class _SindreHomeState extends State<SindreHome> {
     unawaited(_connect(target: peer.ip));
   }
 
-  Future<void> _connect({String? target}) async {
-    if (_busy) return;
+  Future<void> _connect({String? target, bool files = false, bool ssh = false}) async {
+    if (_busy || !canControl) return;
     final id = (target ?? _id.text).replaceAll(' ', '').trim();
     // 点击设备时读取对应设备的原生凭据，不误用其他设备密码。
     final password = target == null ? _password.text : '';
@@ -215,6 +219,7 @@ class _SindreHomeState extends State<SindreHome> {
     try {
       _password.clear();
       await connect(context, direct ? _lanIp(id) : id,
+        isFileTransfer: files, isTcpTunneling: ssh, forceRelay: false,
         password: password.isEmpty ? null : password);
     } catch (_) {
       if (mounted) setState(() => _message = '连接失败，请检查对方设备及连接信息');
@@ -353,6 +358,17 @@ class _SindreHomeState extends State<SindreHome> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
           onPressed: _busy ? null : _connect,
           child: Text(_busy ? '连接中…' : '连接设备')),
+        Align(alignment: Alignment.centerRight, child: PopupMenuButton<String>(
+          enabled: !_busy,
+          tooltip: '其他连接方式',
+          icon: const Icon(Icons.more_horiz),
+          onSelected: (value) => unawaited(_connect(
+            files: value == 'files', ssh: value == 'ssh')),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'files', child: Text('文件传输')),
+            if (isDesktop) const PopupMenuItem(value: 'ssh', child: Text('SSH 隧道')),
+          ],
+        )),
       ]), padding: const EdgeInsets.all(16));
   }
 
@@ -389,6 +405,13 @@ class _SindreHomeState extends State<SindreHome> {
       Text(host ? '允许其他设备连接本机' : '连接其他设备',
         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     ])),
+    if (dual) IconButton(
+      tooltip: host ? '切换到控制端' : '切换到被控端',
+      icon: const Icon(Icons.swap_horiz),
+      onPressed: _busy ? null : () => setState(() {
+        _showHost = !_showHost;
+        _message = '';
+      })),
     IconButton(tooltip: '设置', onPressed: _settings, icon: const Icon(Icons.settings_outlined)),
   ]);
 
@@ -830,7 +853,7 @@ class _FixedPasswordPanelState extends State<_FixedPasswordPanel> {
   }
 
   Future<void> _read() async {
-    if (_busy || !bind.isIncomingOnly()) return;
+    if (_busy || bind.isOutgoingOnly()) return;
     _busy = true;
     try {
       if (bind.mainGetOptionSync(key: 'verification-method') != kUsePermanentPassword) {
@@ -853,7 +876,7 @@ class _FixedPasswordPanelState extends State<_FixedPasswordPanel> {
   }
 
   Future<void> _change() async {
-    if (_busy || !bind.isIncomingOnly()) return;
+    if (_busy || bind.isOutgoingOnly()) return;
     _busy = true;
     try {
       final password = _randomPassword();
@@ -920,7 +943,7 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
   }
 
   Future<void> _change(bool value) async {
-    if (_busy || !bind.isIncomingOnly()) return;
+    if (_busy || bind.isOutgoingOnly()) return;
     setState(() { _busy = true; _error = null; });
     try {
       if (value) {
@@ -931,7 +954,7 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
         }
         final installed = Platform.isWindows
             ? await bind.mainGetCommon(key: 'sindre-installed-host') == 'true'
-            : Platform.resolvedExecutable == '/usr/lib/sindredesk-host/sindredesk-host';
+            : const ['/usr/lib/sindredesk-host/sindredesk-host', '/usr/lib/sindredesk-dual/sindredesk-dual'].contains(Platform.resolvedExecutable);
         if (!installed) {
           if (Platform.isWindows) {
             await bind.mainSetOption(key: 'stop-service', value: '');
@@ -945,7 +968,7 @@ class _DesktopAutostartSwitchState extends State<_DesktopAutostartSwitch> {
       if (!value) {
         final installed = Platform.isWindows
             ? await bind.mainGetCommon(key: 'sindre-installed-host') == 'true'
-            : Platform.resolvedExecutable == '/usr/lib/sindredesk-host/sindredesk-host';
+            : const ['/usr/lib/sindredesk-host/sindredesk-host', '/usr/lib/sindredesk-dual/sindredesk-dual'].contains(Platform.resolvedExecutable);
         if (!installed) {
           if (mounted) setState(() => _error = '请从正式安装目录打开 Host 后操作');
           return;
