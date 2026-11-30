@@ -39,18 +39,16 @@ mkdir -p "$RUNTIME_DIR" "$LICENSE_DIR"
 install -m 0755 "$LIBSTDCPP" "$RUNTIME_DIR/libstdc++.so.6"
 install -m 0755 "$LIBGCC" "$RUNTIME_DIR/libgcc_s.so.1"
 
-RUNTIME_LICENSE="$(find /usr/share/doc -name 'COPYING.RUNTIME*' -print -quit)"
 STDCPP_COPYRIGHT="$(dpkg-query -L libstdc++6 | awk '/\/copyright$/ { print; exit }')"
 GCC_COPYRIGHT="$(dpkg-query -L gcc-13-base | awk '/\/copyright$/ { print; exit }')"
-[[ -s "$RUNTIME_LICENSE" && -s "$STDCPP_COPYRIGHT" && -s "$GCC_COPYRIGHT" ]] || {
-  echo "缺少 GCC Runtime Library Exception 或运行库版权文件" >&2
+[[ -s "$STDCPP_COPYRIGHT" && -s "$GCC_COPYRIGHT" ]] || {
+  echo "缺少 GCC 运行库版权文件" >&2
   exit 1
 }
-if [[ "$RUNTIME_LICENSE" == *.gz ]]; then
-  gzip -dc "$RUNTIME_LICENSE" > "$LICENSE_DIR/COPYING.RUNTIME"
-else
-  install -m 0644 "$RUNTIME_LICENSE" "$LICENSE_DIR/COPYING.RUNTIME"
-fi
+grep -Fqi 'GCC Runtime Library Exception' "$STDCPP_COPYRIGHT" "$GCC_COPYRIGHT" || {
+  echo "GCC 版权文件未包含 Runtime Library Exception 文本" >&2
+  exit 1
+}
 install -m 0644 "$STDCPP_COPYRIGHT" "$LICENSE_DIR/libstdc++6-copyright"
 install -m 0644 "$GCC_COPYRIGHT" "$LICENSE_DIR/gcc-13-base-copyright"
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$BUNDLE/THIRD_PARTY_NOTICES.md"
