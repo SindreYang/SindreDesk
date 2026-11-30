@@ -14,7 +14,9 @@ ARCHIVE_INPUT="$2"
 [[ -d "$BUNDLE_INPUT" ]] || { echo "Flutter bundle 不存在: $BUNDLE_INPUT" >&2; exit 1; }
 
 BUNDLE="$(cd "$BUNDLE_INPUT" && pwd)"
-BINARY="$BUNDLE/sindredesk-host"
+APP=sindredesk-host
+if [[ -x "$BUNDLE/sindredesk-dual" ]]; then APP=sindredesk-dual; fi
+BINARY="$BUNDLE/$APP"
 [[ -x "$BINARY" ]] || { echo "缺少 Host 可执行文件: $BINARY" >&2; exit 1; }
 [[ -s "$BUNDLE/lib/librustdesk.so" ]] || { echo "缺少 RustDesk 原生库" >&2; exit 1; }
 [[ -s "$BUNDLE/lib/libapp.so" && -s "$BUNDLE/lib/libflutter_linux_gtk.so" ]] || {
@@ -70,13 +72,14 @@ install -m 0644 /usr/share/common-licenses/GPL-3 "$LICENSE_DIR/GPL-3"
   done
 } > "$LICENSE_DIR/GCC_RUNTIME_SOURCE.txt"
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$BUNDLE/THIRD_PARTY_NOTICES.md"
-install -m 0644 "$ROOT/deploy/sindredesk-host.service" "$BUNDLE/sindredesk-host.service"
+install -m 0644 "$ROOT/deploy/$APP.service" "$BUNDLE/$APP.service"
 
 # 保留主程序名称；避免绝对构建路径或空路径进入动态库搜索路径。
 patchelf --set-rpath '$ORIGIN/lib/runtime:$ORIGIN/lib' "$BINARY"
 patchelf --set-rpath '$ORIGIN' "$RUNTIME_DIR/libstdc++.so.6"
 patchelf --set-rpath '$ORIGIN' "$RUNTIME_DIR/libgcc_s.so.1"
 while IFS= read -r -d '' candidate; do
+  case "$(basename "$candidate")" in libapp.so|libflutter_linux_gtk.so) continue;; esac
   dynamic="$(readelf -d "$candidate" 2>/dev/null || true)"
   # Only C++ consumers need the bundled runtime. Do not patchelf libapp.so
   # or libflutter_linux_gtk.so: Flutter's AOT snapshot and engine must remain
@@ -95,7 +98,7 @@ done < <(find "$BUNDLE/lib" -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*
   exit 1
 }
 
-LAUNCHER="$BUNDLE/start-sindredesk-host"
+LAUNCHER="$BUNDLE/start-$APP"
 cat > "$LAUNCHER" <<'LAUNCHER_SCRIPT'
 #!/usr/bin/env bash
 set -eo pipefail
@@ -105,7 +108,10 @@ RUNTIME_DIR="$APP_DIR/lib/runtime"
 
 # Prefer the application-bundled C++ runtime for the main process and plugins.
 export LD_LIBRARY_PATH="$RUNTIME_DIR:$APP_DIR/lib"
-exec "$APP_DIR/sindredesk-host" "$@"
+APP_NAME="$(basename "$0")"
+APP_NAME="${APP_NAME#start-}"
+case "$APP_NAME" in sindredesk-host|sindredesk-dual) ;; *) exit 2;; esac
+exec "$APP_DIR/$APP_NAME" "$@"
 LAUNCHER_SCRIPT
 chmod 0755 "$LAUNCHER"
 bash -n "$LAUNCHER"

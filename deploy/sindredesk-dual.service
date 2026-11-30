@@ -1,0 +1,14 @@
+[Unit]
+Description=SindreDesk
+After=network-online.target display-manager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/sindredesk-dual/start-sindredesk-dual --service
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

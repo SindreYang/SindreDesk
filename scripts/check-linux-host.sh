@@ -5,8 +5,10 @@ export LC_ALL=C
 [[ $# -eq 1 ]] || { echo "用法: bash scripts/check-linux-host.sh <bundle>" >&2; exit 2; }
 bundle="$(realpath "$1")"
 runtime="$bundle/lib/runtime"
-test -x "$bundle/sindredesk-host"
-test -x "$bundle/start-sindredesk-host"
+APP=sindredesk-host
+if [[ -x "$bundle/sindredesk-dual" ]]; then APP=sindredesk-dual; fi
+test -x "$bundle/$APP"
+test -x "$bundle/start-$APP"
 test -s "$bundle/lib/librustdesk.so"
 test -s "$bundle/lib/libapp.so"
 test -s "$bundle/lib/libflutter_linux_gtk.so"
@@ -46,6 +48,6 @@ while IFS= read -r -d '' file; do
     fi
   done
   count=$((count+1))
-done < <(find "$bundle" -type f \( -name '*.so' -o -name '*.so.*' -o -name 'sindredesk-host' \) -print0)
+done < <(find "$bundle" -type f \( -name '*.so' -o -name '*.so.*' -o -name "$APP" \) -print0)
 [[ "$count" -gt 0 && "$consumers" -gt 0 ]]
 echo "ELF 依赖校验通过: $count 个，C++ 运行库使用者: $consumers"

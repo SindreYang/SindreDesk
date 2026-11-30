@@ -5,8 +5,10 @@ set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "用法: bash scripts/smoke-linux-host.sh <Flutter bundle 目录>" >&2; exit 2; }
 BUNDLE="$(cd "$1" && pwd)"
-BINARY="$BUNDLE/sindredesk-host"
-LAUNCHER="$BUNDLE/start-sindredesk-host"
+APP_NAME=sindredesk-host
+if [[ -x "$BUNDLE/sindredesk-dual" ]]; then APP_NAME=sindredesk-dual; fi
+BINARY="$BUNDLE/$APP_NAME"
+LAUNCHER="$BUNDLE/start-$APP_NAME"
 [[ -x "$BINARY" ]] || { echo "缺少 Host 可执行文件: $BINARY" >&2; exit 1; }
 command -v xvfb-run >/dev/null || { echo "缺少 xvfb-run" >&2; exit 1; }
 command -v timeout >/dev/null || { echo "缺少 timeout" >&2; exit 1; }
