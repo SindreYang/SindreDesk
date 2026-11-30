@@ -453,10 +453,18 @@ jobs:
             -v "$GITHUB_WORKSPACE/scripts:/checks:ro" \
             "ubuntu:$UBUNTU_VERSION" bash -ec '
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update
-              apt-get install -y /tmp/sindre.deb
+              # Backports are unnecessary for the release baseline. Keep signature verification enabled.
+              if [ -f /etc/apt/sources.list ]; then
+                sed -i "/-backports/d" /etc/apt/sources.list
+              fi
+              if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+                sed -i "s/ [a-z]*-backports//g" /etc/apt/sources.list.d/ubuntu.sources
+              fi
+              apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+              apt-get -o Acquire::Retries=3 install -y /tmp/sindre.deb
+              ldconfig -p | grep -F "libEGL.so.1" >/dev/null
               ldconfig -p | grep -E "libxdo\.so\.(3|4)" >/dev/null
-              apt-get install -y --no-install-recommends binutils xvfb xauth fontconfig fonts-dejavu-core libgl1-mesa-dri libglx-mesa0 xdotool x11-utils python3
+              apt-get -o Acquire::Retries=3 install -y --no-install-recommends binutils xvfb xauth fontconfig fonts-dejavu-core xdotool x11-utils python3
               bash /checks/check-linux-host.sh /usr/lib/sindredesk-dual
               bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
               bash /checks/test-x11-input.sh

@@ -27,7 +27,7 @@ Package: sindredesk
 Version: $VERSION
 Architecture: amd64
 Maintainer: SindreDesk
-Depends: libgtk-3-0t64 | libgtk-3-0, libayatana-appindicator3-1, libasound2t64 | libasound2, libpulse0, libxdo3 | libxdo4, libxtst6, libxfixes3, libxcb-randr0, libxcb-shape0, libxcb-xfixes0, libx11-6, libpam0g, libva2, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libunwind8, libgcc-s1, libssl3t64 | libssl3
+Depends: libgtk-3-0t64 | libgtk-3-0, libayatana-appindicator3-1, libasound2t64 | libasound2, libpulse0, libxdo3 | libxdo4, libxtst6, libegl1, libegl-mesa0, libgl1, libgl1-mesa-dri, libglx-mesa0, libxfixes3, libxcb-randr0, libxcb-shape0, libxcb-xfixes0, libx11-6, libpam0g, libva2, libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, libunwind8, libgcc-s1, libssl3t64 | libssl3
 Description: SindreDesk remote desktop, host and controller
 EOF
 cat > "$root/usr/share/applications/sindredesk.desktop" <<'EOF'
