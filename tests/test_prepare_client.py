@@ -72,7 +72,7 @@ class PrepareClientTests(unittest.TestCase):
         self.assertNotIn("kUseTemporaryPassword", ui)
         self.assertNotIn("mainUpdateTemporaryPassword", ui)
         unit = (ROOT / "deploy/sindredesk-host.service").read_text()
-        self.assertIn("ExecStart=/usr/lib/sindredesk-host/sindredesk-host --service", unit)
+        self.assertIn("ExecStart=/usr/lib/sindredesk-host/start-sindredesk-host --service", unit)
 
     def test_compact_desktop_home(self):
         ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
@@ -427,18 +427,44 @@ android:name=".PermissionRequestTransparentActivity"'''
 
     def test_windows_build_priority(self):
         workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text(encoding="utf-8")
-        windows = workflow.split("  build_windows:\n", 1)[1].split("  build_other:\n", 1)[0]
+        windows = workflow.split("  build_windows:\n", 1)[1].split("  build_linux_host:\n", 1)[0]
         other = workflow.split("  build_other:\n", 1)[1].split("  publish:\n", 1)[0]
         publish = workflow.split("  publish:\n", 1)[1]
-        self.assertIn("needs: bridge", windows)
+        self.assertIn("needs: [bridge, platform_preflight]", windows)
         self.assertIn("role: [host, client]", windows)
         self.assertIn("platform: [windows]", windows)
         self.assertIn("max-parallel: 2", windows)
         self.assertIn("steps: &client_build_steps", windows)
         self.assertIn("needs: build_windows", other)
-        self.assertIn("platform: [linux, android]", other)
+        self.assertEqual(other.count("platform: linux"), 1)
+        self.assertIn("- role: client\n            platform: linux", other)
+        self.assertEqual(other.count("platform: android"), 2)
+        self.assertNotIn("- role: host\n            platform: linux", other)
         self.assertIn("steps: *client_build_steps", other)
         self.assertIn("needs: [build_windows, build_other]", publish)
+
+    def test_linux_host_independent(self):
+        workflow = (ROOT / ".github/workflows/client-build-verify.yml").read_text()
+        preflight = workflow.split("  preflight:\n", 1)[1].split("  platform_preflight:\n", 1)[0]
+        platform = workflow.split("  platform_preflight:\n", 1)[1].split("  bridge:\n", 1)[0]
+        linux = workflow.split("  build_linux_host:\n", 1)[1].split("  verify_linux_host:\n", 1)[0]
+        verify = workflow.split("  verify_linux_host:\n", 1)[1].split("  publish_linux_host:\n", 1)[0]
+        publish = workflow.split("  publish_linux_host:\n", 1)[1].split("  build_other:\n", 1)[0]
+        self.assertIn("github.event.label.name == 'build-linux-host'", preflight)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", preflight)
+        self.assertIn("if: github.event_name == 'release'", platform)
+        self.assertIn("needs: bridge", linux)
+        self.assertNotIn("contents: write", linux)
+        self.assertNotIn("gh release upload", linux)
+        self.assertIn("path: release/SindreDeskHost-linux-x64.tar.gz", linux)
+        self.assertIn('ubuntu: ["22.04", "24.04"]', verify)
+        self.assertIn("needs: build_linux_host", verify)
+        self.assertIn("needs: verify_linux_host", publish)
+        self.assertIn("if: github.event_name == 'release'", publish)
+        script = (ROOT / "scripts/package-linux-host.sh").read_text()
+        self.assertIn('export LD_LIBRARY_PATH="$RUNTIME_DIR:$APP_DIR/lib"', script)
+        self.assertIn("scripts/check-linux-host.sh", script)
+        self.assertNotIn(':$LD_LIBRARY_PATH"', script)
 
     def test_workflow_release_only(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
