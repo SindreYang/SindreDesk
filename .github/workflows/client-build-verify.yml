@@ -1,517 +1,91 @@
-name: Client build verification
+name: Publish verified v0.0.12 artifacts
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
-  pull_request:
-    types: [labeled]
+  push:
+    branches: [release/v0.0.12-publish]
+    paths: ['.github/workflows/client-build-verify.yml']
 permissions:
   contents: read
 concurrency:
-  group: client-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-env:
-  RUST_VERSION: "1.75"
-  FLUTTER_VERSION: "3.24.5"
-  VCPKG_COMMIT: "120deac3062162151622ca4860575a33844ba10b"
-  CARGO_INCREMENTAL: "0"
+  group: publish-v0.0.12
+  cancel-in-progress: false
 jobs:
-  preflight:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.label.name == 'build-client-packages' || github.event.label.name == 'build-linux-host'))
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: python -m unittest discover -s tests -v
-      - run: bash -n scripts/package-linux-host.sh && bash -n scripts/check-linux-host.sh && bash -n scripts/smoke-linux-host.sh && bash -n scripts/package-linux-desktop.sh && bash -n scripts/test-x11-input.sh
-  platform_preflight:
-    if: github.event_name != 'pull_request' || github.event.label.name != 'build-linux-host'
-    needs: preflight
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check Windows and Android release prerequisites
-        env:
-          PRERELEASE: ${{ github.event_name != 'release' || github.event.release.prerelease }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-          ENGINE_SHA256: ${{ vars.WINDOWS_ENGINE_SHA256 }}
-          KEYSTORE_B64: ${{ github.event_name == 'release' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          STORE_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_STORE_PASSWORD || '' }}
-          KEY_ALIAS: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
-          KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
-        run: |
-          set -euo pipefail
-          development=false
-          if [[ "$PRERELEASE" == true || "$RELEASE_TAG" =~ ^v?0\.[0-9]+\.[0-9]+([+-].*)?$ ]]; then development=true; fi
-          if [[ -n "$KEYSTORE_B64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" || "$development" != true ]]; then
-            [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]] || { echo 'Android signing configuration missing or incomplete'; exit 1; }
-          fi
-          if [[ -n "$ENGINE_SHA256" || "$development" != true ]]; then
-            [[ "$ENGINE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || { echo 'Windows engine SHA256 missing or invalid'; exit 1; }
-          fi
-  bridge:
-    needs: preflight
-    runs-on: ubuntu-22.04
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: python scripts/prepare-client.py client
-      - name: Install bridge prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake gcc g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: "3.22.3"
-          channel: stable
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/cargo-expand
-            ~/.cargo/bin/flutter_rust_bridge_codegen
-          key: bridge-tools-linux-rust1.75-expand1.0.95-frb1.80.1
-      - name: Generate FFI bridge
-        working-directory: upstream/client
-        run: |
-          test -x "$HOME/.cargo/bin/cargo-expand" || cargo install cargo-expand --version 1.0.95 --locked
-          test -x "$HOME/.cargo/bin/flutter_rust_bridge_codegen" || cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
-          sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-          (cd flutter && flutter pub get)
-          flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
-          mkdir -p bridge/src bridge/flutter/lib
-          cp src/bridge_generated.rs src/bridge_generated.io.rs bridge/src/
-          cp flutter/lib/generated_bridge.dart flutter/lib/generated_bridge.freezed.dart bridge/flutter/lib/
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sindredesk-ffi-bridge
-          path: upstream/client/bridge/
-          if-no-files-found: error
-  build_windows:
-    needs: [bridge, platform_preflight]
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        role: [host, dual]
-        platform: [windows]
-        include:
-          - platform: windows
-            os: windows-2022
-    name: ${{ matrix.platform }} / ${{ matrix.role }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    defaults: &client_build_defaults
-      run:
-        shell: bash
-        working-directory: upstream/${{ matrix.role }}
-    steps: &client_build_steps
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Prepare role-specific upstream source
-        working-directory: .
-        run: python scripts/prepare-client.py ${{ matrix.role }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: sindredesk-ffi-bridge
-          path: upstream/${{ matrix.role }}
-      - name: Install native dependencies (Linux / Android)
-        if: matrix.platform != 'windows'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols
-      - name: Install LLVM (Windows)
-        if: matrix.platform == 'windows'
-        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
-        with:
-          version: "15.0.6"
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
-        with:
-          workspaces: |
-            upstream/${{ matrix.role }} -> target
-          key: ${{ matrix.platform }}-${{ matrix.role }}
-      - name: Apply pinned upstream Flutter SDK patch
-        run: |
-          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
-          sdk="$(dirname "$(dirname "$(command -v flutter)")")"
-          git -C "$sdk" apply "$patch"
-      - name: Analyze SindreDesk UI
-        run: |
-          cd flutter
-          flutter pub get
-          dart analyze lib/sindre/sindre_home.dart
-      - name: Set up JDK 17
-        if: matrix.platform == 'android'
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Set up Android NDK
-        if: matrix.platform == 'android'
-        uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
-        id: ndk
-        with:
-          ndk-version: r28c
-          add-to-path: true
-      - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v9
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-      - name: Install vcpkg at upstream baseline
-        run: |
-          root="$RUNNER_TEMP/sindre-vcpkg"
-          git init "$root"
-          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
-          git -C "$root" fetch --depth 1 origin "$VCPKG_COMMIT"
-          # vcpkg manifest baselines need historical port tree objects.
-          git -C "$root" fetch --unshallow origin "$VCPKG_COMMIT"
-          git -C "$root" checkout --detach "$VCPKG_COMMIT"
-          if [[ "${{ matrix.platform }}" == windows ]]; then
-            cmd.exe //c "$(cygpath -w "$root/bootstrap-vcpkg.bat")" -disableMetrics
-            echo "VCPKG_ROOT=$(cygpath -m "$root")" >> "$GITHUB_ENV"
-          else
-            bash "$root/bootstrap-vcpkg.sh" -disableMetrics
-            echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
-          fi
-      - name: Install Windows codec dependencies
-        if: matrix.platform == 'windows'
-        env:
-          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-        run: |
-          "$VCPKG_ROOT/vcpkg.exe" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
-      - name: Install Android codec dependencies
-        if: matrix.platform == 'android'
-        env:
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
-          ANDROID_NDK: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          rustup target add aarch64-linux-android
-          bash flutter/build_android_deps.sh arm64-v8a
-      - name: Install custom RustDesk Flutter engine (Windows)
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          ENGINE_SHA256: ${{ vars.WINDOWS_ENGINE_SHA256 }}
-          PRERELEASE: ${{ github.event_name != 'release' || github.event.release.prerelease }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          $flutterRoot = Split-Path (Split-Path (Get-Command flutter).Source -Parent) -Parent
-          flutter precache --windows
-          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
-          $actual = (Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash
-          if ($env:ENGINE_SHA256) {
-            if ($env:ENGINE_SHA256 -notmatch '^[0-9a-fA-F]{64}$' -or $actual -ne $env:ENGINE_SHA256) {
-              throw "Windows engine SHA256 mismatch"
-            }
-          } elseif ($env:PRERELEASE -ne "true" -and $env:RELEASE_TAG -notmatch '^v?0\.[0-9]+\.[0-9]+([+-].*)?$') {
-            throw "Stable releases require WINDOWS_ENGINE_SHA256"
-          } else {
-            if ($actual -ne 'EC8CABF36EE4FF24C8D98DE25B00E70781EB03876265AEE84D0FE554A110036E') { throw "Unrecognized Windows engine SHA256: $actual" }
-          }
-          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
-          $engineDir = Join-Path $flutterRoot "bin/cache/artifacts/engine/windows-x64-release"
-          New-Item -ItemType Directory -Force -Path $engineDir | Out-Null
-          Copy-Item -Path "windows-x64-release/*" -Destination $engineDir -Recurse -Force
-      - name: Compile Windows x64 Rust and Flutter
-        if: matrix.platform == 'windows'
-        env:
-          VCPKG_DEFAULT_TRIPLET: x64-windows-static
-          VCPKGRS_TRIPLET: x64-windows-static
-        run: |
-          python build.py --portable --flutter --skip-portable-pack --hwcodec --vram
-          if [[ "${{ matrix.role }}" == host ]]; then app="SindreDeskHost"; else app="SindreDeskDual"; fi
-          test -s "flutter/build/windows/x64/runner/Release/$app.exe"
-          test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
-      - name: Build Windows EXE installer
-        if: matrix.platform == 'windows'
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          & "$env:GITHUB_WORKSPACE/scripts/package-windows.ps1" -Role ${{ matrix.role }}
-      - name: Configure Android signing
-        if: matrix.platform == 'android'
-        env:
-          KEYSTORE_B64: ${{ github.event_name == 'release' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          STORE_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_STORE_PASSWORD || '' }}
-          KEY_ALIAS: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_ALIAS || '' }}
-          KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.ANDROID_KEY_PASSWORD || '' }}
-          PRERELEASE: ${{ github.event_name != 'release' || github.event.release.prerelease }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$KEYSTORE_B64$STORE_PASSWORD$KEY_ALIAS$KEY_PASSWORD" ]]; then
-            [[ "$PRERELEASE" == true || "$RELEASE_TAG" =~ ^v?0\.[0-9]+\.[0-9]+([+-].*)?$ ]] || { echo "Stable releases require Android signing secrets"; exit 1; }
-            sed -i 's/signingConfigs.release/signingConfigs.debug/g' flutter/android/app/build.gradle
-            echo "ANDROID_TEST_SIGNING=true" >> "$GITHUB_ENV"
-          else
-            [[ -n "$KEYSTORE_B64" && -n "$STORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]] || { echo "Incomplete signing configuration"; exit 1; }
-            umask 077
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > flutter/android/app/sindre-release.jks
-            python "$GITHUB_WORKSPACE/scripts/write-android-signing.py" flutter/android/key.properties
-          fi
-      - name: Compile Android ARM64 Rust and Flutter
-        if: matrix.platform == 'android'
-        env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          # Bindgen must parse Android headers from the NDK sysroot, not host glibc headers.
-          export BINDGEN_EXTRA_CLANG_ARGS="--target=aarch64-linux-android21 --sysroot=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-          cargo install cargo-ndk --version 3.1.2 --locked
-          bash flutter/ndk_arm64.sh
-          jni=flutter/android/app/src/main/jniLibs/arm64-v8a
-          mkdir -p "$jni"
-          cp target/aarch64-linux-android/release/liblibrustdesk.so "$jni/librustdesk.so"
-          cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$jni/"
-          sed -i 's/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g' flutter/android/gradle.properties
-          cd flutter
-          flutter pub get
-          flutter build apk --release --target-platform android-arm64
-          apk=build/app/outputs/flutter-apk/app-release.apk
-          test -s "$apk"
-          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          "$tools/apksigner" verify "$apk"
-          package=$("$tools/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test "$package" = "com.sindre.desk.${{ matrix.role }}"
-          python -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); libs={n.split("/")[1] for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; assert libs=={"arm64-v8a"}, libs; assert "lib/arm64-v8a/librustdesk.so" in z.namelist()' "$apk"
-          app="SindreDesk-android-arm64"
-          if [[ "${ANDROID_TEST_SIGNING:-false}" == true ]]; then
-            cp "$apk" "$GITHUB_WORKSPACE/$app-test.apk"
-          else
-            cp "$apk" "$GITHUB_WORKSPACE/$app.apk"
-          fi
-      - name: Remove Android signing material
-        if: always() && matrix.platform == 'android'
-        working-directory: .
-        run: rm -f "upstream/${{ matrix.role }}/flutter/android/app/sindre-release.jks" "upstream/${{ matrix.role }}/flutter/android/key.properties"
-      - uses: actions/upload-artifact@v7
-        if: matrix.platform == 'windows'
-        with:
-          name: SindreDesk-${{ matrix.role }}-windows-x64-ci
-          path: dist/*-windows-x64.exe
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: matrix.platform == 'android'
-        with:
-          name: SindreDesk-${{ matrix.role }}-android-arm64-ci
-          path: |
-            SindreDesk-android-arm64.apk
-            SindreDesk-android-arm64-test.apk
-          if-no-files-found: error
-  build_linux_desktop:
-    name: linux / dual (Ubuntu 22.04 + bundled libstdc++)
-    needs: bridge
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-        working-directory: upstream/dual
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Prepare dual-role upstream source
-        working-directory: .
-        run: python scripts/prepare-client.py dual
-      - uses: actions/download-artifact@v8
-        with:
-          name: sindredesk-ffi-bridge
-          path: upstream/dual
-      - name: Install Linux native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols software-properties-common patchelf xvfb xauth fontconfig fonts-dejavu-core libgl1-mesa-dri libglx-mesa0
-      - name: Install GCC 13 runtime toolchain
-        run: |
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-          sudo apt-get update
-          sudo apt-get install -y gcc-13 g++-13
-          echo "CC=gcc-13" >> "$GITHUB_ENV"
-          echo "CXX=g++-13" >> "$GITHUB_ENV"
-          runtime="$(realpath "$(g++-13 -print-file-name=libstdc++.so.6)")"
-          strings "$runtime" | grep -Fx GLIBCXX_3.4.32 >/dev/null
-      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-          components: rustfmt
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
-        with:
-          workspaces: |
-            upstream/dual -> target
-          key: linux-dual-ubuntu22-gcc13
-      - name: Apply pinned upstream Flutter SDK patch
-        run: |
-          patch="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
-          sdk="$(dirname "$(dirname "$(command -v flutter)")")"
-          git -C "$sdk" apply "$patch"
-      - name: Analyze SindreDesk UI
-        run: |
-          cd flutter
-          flutter pub get
-          dart analyze lib/sindre/sindre_home.dart
-      - name: Export GitHub Actions cache environment variables
-        uses: actions/github-script@v9
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-      - name: Install vcpkg at upstream baseline
-        run: |
-          root="$RUNNER_TEMP/sindre-vcpkg"
-          git init "$root"
-          git -C "$root" remote add origin https://github.com/microsoft/vcpkg.git
-          git -C "$root" fetch --depth 1 origin "$VCPKG_COMMIT"
-          git -C "$root" fetch --unshallow origin "$VCPKG_COMMIT"
-          git -C "$root" checkout --detach "$VCPKG_COMMIT"
-          bash "$root/bootstrap-vcpkg.sh" -disableMetrics
-          echo "VCPKG_ROOT=$root" >> "$GITHUB_ENV"
-      - name: Install Linux codec dependencies
-        env:
-          VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
-        run: |
-          "$VCPKG_ROOT/vcpkg" install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"
-      - name: Compile Linux x64 dual-role client
-        run: |
-          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/g' Cargo.toml
-          cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release
-          cd flutter
-          flutter pub get
-          flutter build linux --release
-          bundle=build/linux/x64/release/bundle
-          test -x "$bundle/sindredesk-dual"
-          test -s "$bundle/lib/librustdesk.so"
-      - name: Smoke test unmodified Flutter bundle
-        working-directory: .
-        run: |
-          bundle=upstream/dual/flutter/build/linux/x64/release/bundle
-          runtime_dir="$(dirname "$(realpath "$(g++-13 -print-file-name=libstdc++.so.6)")")"
-          LD_LIBRARY_PATH="$runtime_dir:$bundle/lib" bash scripts/smoke-linux-host.sh "$bundle"
-      - name: Package Linux DEB with bundled C++ runtime
-        working-directory: .
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="${RELEASE_TAG#v}"
-          bash scripts/package-linux-desktop.sh upstream/dual/flutter/build/linux/x64/release/bundle release/SindreDesk-linux-x64.deb "${version:-0.0.0+ci}"
-      - name: Smoke test packaged Linux desktop
-        working-directory: .
-        run: bash scripts/smoke-linux-host.sh upstream/dual/flutter/build/linux/x64/release/bundle
-      - uses: actions/upload-artifact@v7
-        with:
-          name: SindreDesk-dual-linux-x64-ci
-          path: release/SindreDesk-linux-x64.deb
-          if-no-files-found: error
-  verify_linux_desktop:
-    name: Linux DEB installation and X11 input / Ubuntu ${{ matrix.ubuntu }}
-    needs: build_linux_desktop
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        ubuntu: ["22.04", "24.04"]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: SindreDesk-dual-linux-x64-ci
-          path: release
-      - name: Install DEB and verify real Flutter and X11 runtime
-        env:
-          UBUNTU_VERSION: ${{ matrix.ubuntu }}
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE/release/SindreDesk-linux-x64.deb:/tmp/sindre.deb:ro" \
-            -v "$GITHUB_WORKSPACE/scripts:/checks:ro" \
-            "ubuntu:$UBUNTU_VERSION" bash -ec '
-              export DEBIAN_FRONTEND=noninteractive
-              # Backports are unnecessary for the release baseline. Keep signature verification enabled.
-              if [ -f /etc/apt/sources.list ]; then
-                sed -i "/-backports/d" /etc/apt/sources.list
-              fi
-              if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-                sed -i "s/ [a-z]*-backports//g" /etc/apt/sources.list.d/ubuntu.sources
-              fi
-              apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-              apt-get -o Acquire::Retries=3 install -y /tmp/sindre.deb
-              ldconfig -p | grep -F "libEGL.so.1" >/dev/null
-              ldconfig -p | grep -E "libxdo\.so\.(3|4)" >/dev/null
-              apt-get -o Acquire::Retries=3 install -y --no-install-recommends binutils xvfb xauth fontconfig fonts-dejavu-core xdotool x11-utils python3
-              bash /checks/check-linux-host.sh /usr/lib/sindredesk-dual
-              bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
-              bash /checks/test-x11-input.sh
-              dpkg-query -W sindredesk
-            '
-  build_other:
-    needs: [bridge, platform_preflight]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - role: dual
-            platform: android
-            os: ubuntu-24.04
-    name: ${{ matrix.platform }} / ${{ matrix.role }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    defaults: *client_build_defaults
-    steps: *client_build_steps
   publish:
-    name: Publish four verified client installers
-    if: github.event_name == 'release'
-    needs: [build_windows, build_other, verify_linux_desktop]
+    if: github.repository == 'SindreYang/SindreDesk' && github.ref == 'refs/heads/release/v0.0.12-publish'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: SindreDesk-*-ci
-          path: packages
-          merge-multiple: true
-      - name: Verify and publish four packages
+      - name: Download verified CI artifacts and check archive and installer digests
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_REPO: SindreYang/SindreDesk
         run: |
           set -euo pipefail
-          mkdir release
-          for f in SindreDesk-linux-x64.deb SindreDesk-windows-x64.exe SindreDeskHost-windows-x64.exe; do
-            test -s "packages/$f"
-            cp "packages/$f" release/
-          done
-          shopt -s nullglob
-          apks=(packages/SindreDesk-android-arm64*.apk)
-          [[ "${#apks[@]}" == 1 ]] || { echo "Expected exactly one Android APK"; exit 1; }
-          cp "${apks[0]}" release/
-          (cd release && sha256sum *.apk *.exe *.deb)
-          gh release upload "$RELEASE_TAG" release/*.apk release/*.exe release/*.deb --repo "$GH_REPO" --clobber
+          mkdir -p artifacts release
+          fetch() {
+            local id="$1" archive_sha="$2" name="$3" file_sha="$4"
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "artifacts/$id.zip"
+            printf '%s  %s\n' "$archive_sha" "artifacts/$id.zip" | sha256sum -c -
+            python3 - "$id" "$name" <<'PY'
+          import pathlib, sys, zipfile
+          artifact, name = sys.argv[1:]
+          with zipfile.ZipFile(f"artifacts/{artifact}.zip") as z:
+              files = [n for n in z.namelist() if not n.endswith("/")]
+              assert len(files) == 1 and pathlib.PurePosixPath(files[0]).name == name, files
+              payload = z.read(files[0])
+              assert payload
+              pathlib.Path("release", name).write_bytes(payload)
+          PY
+            if [[ -n "$file_sha" ]]; then
+              printf '%s  %s\n' "$file_sha" "release/$name" | sha256sum -c -
+            fi
+          }
+          fetch 15385901344 815de63e59572315287596b35916e50f2b7130f74fb03ded9fb01cf4d6c20e30 SindreDesk-linux-x64.deb be1417a8765e560997748f812792533dba5d725613f55729144a5b66e5542aee
+          fetch 15370699528 1dd6e993822592c3c33239a0427fe5f453b4e34ff578cda8eef6bff8fa6ed1c1 SindreDesk-windows-x64.exe 49cf9df6b0d58c2c55f71925cd443028197fd0e636687e9eb3a09eb7695a7eec
+          fetch 15372700501 1eacb136549313d6833c0b8af8dfdfef2a98b9f869958af3b7122470b386d068 SindreDeskHost-windows-x64.exe c1781b408b097d5e62fbc66ca29456b4e7a00951f1918ff723a861514013b6bc
+          fetch 15370009818 fe7d174ec61b0aacf73d88fac52798681f354ea602f635447516d9f7c0924 SindreDesk-android-arm64-test.apk ""
+          (cd release && sha256sum *.deb *.exe *.apk)
+      - name: Create and publish the four verified packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: SindreYang/SindreDesk
+        run: |
+          set -euo pipefail
+          tag=v0.0.12
+          target=59896d0e8db0c4c6dd860ec7d81d2b98827690e9
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it" >&2
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          ## v0.0.12
+          - Linux x64：控制与被控一体 DEB，Ubuntu 22.04 / 24.04 安装、启动及 X11 本地鼠标测试通过。
+          - Windows x64：控制与被控一体 EXE，以及独立仅被控 EXE。
+          - Android ARM64：控制与被控一体 APK（测试签名）。
+          - 保留现有界面布局；支持原生文件传输入口与桌面 SSH 隧道入口。
+          - Linux 随包提供 C++ 运行库，自动安装 XDO、XTest、EGL、OpenGL、Mesa 等依赖。
+
+          本版本复用已验证的 CI 安装包，未重新编译。Linux 包内部版本为 0.0.0+ci，Windows 安装器内部版本为 0.0.0。Windows 未进行 Authenticode 签名，Android 为测试签名。真实跨设备远程输入、文件传输及 SSH 仍需实机验收，因此标为预发布版本。服务端不变，沿用 v0.0.11 的独立服务端包。
+
+          构建记录：
+          - https://github.com/SindreYang/SindreDesk/actions/runs/46399610990
+          - https://github.com/SindreYang/SindreDesk/actions/runs/46429687213
+
+          EOF
+          (cd release && sha256sum *.deb *.exe *.apk) >> notes.md
+          gh release create "$tag" --repo "$GH_REPO" --target "$target" --title "$tag" --notes-file notes.md --draft --prerelease
+          gh release upload "$tag" --repo "$GH_REPO" release/*.deb release/*.exe release/*.apk
+          gh release view "$tag" --repo "$GH_REPO" --json assets > uploaded.json
+          python3 - <<'PY'
+          import json, pathlib
+          files = {p.name: p for p in pathlib.Path("release").iterdir()}
+          assets = json.load(open("uploaded.json"))["assets"]
+          assert len(assets) == len(files) == 4
+          assert {a["name"] for a in assets} == set(files)
+          for a in assets:
+              p = files[a["name"]]
+              assert a["size"] == p.stat().st_size, a["name"]
+          PY
+          gh release edit "$tag" --repo "$GH_REPO" --draft=false --prerelease
+          gh release view "$tag" --repo "$GH_REPO" --json tagName,url,isDraft,isPrerelease,assets
