@@ -204,7 +204,7 @@ func logAddressIP(value string) string {
 
 func (s *auditStore) recordServerLine(component, line string) {
 	if match := peerRegisteredLog.FindStringSubmatch(line); len(match) == 4 {
-		ip, id := logAddressIP(match[2]), strings.Trim(match[1], """)
+		ip, id := logAddressIP(match[2]), strings.Trim(match[1], "\"")
 		s.mu.Lock()
 		s.peerByIP[ip] = id
 		s.mu.Unlock()
@@ -272,8 +272,7 @@ func (w *auditLineWriter) Write(data []byte) (int, error) {
 	for {
 		index := -1
 		for i, value := range w.pending {
-			if value == '
-' { index = i; break }
+			if value == '\n' { index = i; break }
 		}
 		if index < 0 { break }
 		line := strings.TrimSpace(string(w.pending[:index]))
