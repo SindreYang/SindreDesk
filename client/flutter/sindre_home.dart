@@ -44,21 +44,92 @@ bool _isPrivateLanAddress(String value) {
   return port == _lanDirectPort && _isPrivateIPv4(parts.first);
 }
 
-bool validServer(String value) {
+String _stripIPv6Brackets(String value) {
   final host = value.trim();
+  if (host.startsWith('[') && host.endsWith(']')) return host.substring(1, host.length - 1);
+  return host;
+}
+
+String _stripServerPort(String value) {
+  final host = value.trim();
+  if (host.startsWith('[')) {
+    final end = host.indexOf(']');
+    if (end > 0) return host.substring(1, end);
+  }
+  final parsed = InternetAddress.tryParse(host);
+  if (parsed?.type == InternetAddressType.IPv6) return host;
+  final colon = host.lastIndexOf(':');
+  if (colon > 0 && int.tryParse(host.substring(colon + 1)) != null) return host.substring(0, colon);
+  return host;
+}
+
+String _savedServerHost() {
+  final saved = bind.mainGetOptionSync(key: 'sindre-server-address').trim();
+  if (saved.isNotEmpty) return saved;
+  return _stripServerPort(bind.mainGetOptionSync(key: 'custom-rendezvous-server'));
+}
+
+bool validServer(String value) {
+  final host = _stripIPv6Brackets(value);
+  if (host.isEmpty || host.length > 253 || host.contains('/') ||
+      host.contains('@') || host.contains('://') || host.contains(' ')) return false;
+  if (InternetAddress.tryParse(host) != null) return true;
+  if (host.contains(':')) return false;
   final parts = host.split('.');
-  if (host.isEmpty || host.length > 253 ||
-      !parts.every((p) => p.length <= 63 &&
-          RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$').hasMatch(p))) {
-    return false;
-  }
-  if (RegExp(r'^[0-9.]+$').hasMatch(host) &&
-      (parts.length != 4 || parts.any((p) => (int.tryParse(p) ?? 256) > 255))) {
-    return false;
-  }
+  if (!parts.every((p) => p.isNotEmpty && p.length <= 63 &&
+      RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$').hasMatch(p))) return false;
+  if (RegExp(r'^[0-9.]+$').hasMatch(host)) return false;
   return !RegExp(r'(^|\.)rustdesk\.com$', caseSensitive: false).hasMatch(host);
 }
 
+class _ServerBootstrapInfo {
+  const _ServerBootstrapInfo({
+    required this.publicKey,
+    required this.fingerprint,
+    required this.idServerPort,
+    required this.relayServerPort,
+  });
+  final String publicKey;
+  final String fingerprint;
+  final int idServerPort;
+  final int relayServerPort;
+}
+
+Future<_ServerBootstrapInfo> _fetchServerBootstrap(String address) async {
+  final host = _stripIPv6Brackets(address);
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  try {
+    final uri = Uri(scheme: 'http', host: host, port: 21120, path: '/v1/server-info');
+    final request = await client.getUrl(uri).timeout(const Duration(seconds: 7));
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    final response = await request.close().timeout(const Duration(seconds: 7));
+    final body = await utf8.decoder.bind(response).join().timeout(const Duration(seconds: 7));
+    if (response.statusCode != HttpStatus.ok) {
+      throw StateError('服务器信息接口返回 HTTP ${response.statusCode}');
+    }
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic> || decoded['schema_version'] != 1) {
+      throw const FormatException('服务器信息版本不兼容');
+    }
+    final key = (decoded['public_key'] ?? '').toString().trim();
+    final fingerprint = (decoded['fingerprint'] ?? '').toString().trim();
+    final idPort = decoded['id_server_port'];
+    final relayPort = decoded['relay_server_port'];
+    if (!validPublicKey(key) || !fingerprint.startsWith('sha256:') ||
+        idPort is! int || idPort < 1 || idPort > 65535 ||
+        relayPort is! int || relayPort < 1 || relayPort > 65535) {
+      throw const FormatException('服务器信息不完整或公钥无效');
+    }
+    return _ServerBootstrapInfo(
+      publicKey: key,
+      fingerprint: fingerprint,
+      idServerPort: idPort,
+      relayServerPort: relayPort,
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
 Widget _connectionValue(BuildContext context, String title, String value,
     {VoidCallback? edit, bool copy = true}) {
   final theme = Theme.of(context);
@@ -120,7 +191,7 @@ class _SindreHomeState extends State<SindreHome> {
   bool get canControl => !bind.isIncomingOnly();
   bool get host => bind.isIncomingOnly() || (dual && _showHost);
   bool get configured =>
-      validServer(bind.mainGetOptionSync(key: 'custom-rendezvous-server')) &&
+      validServer(_stripServerPort(bind.mainGetOptionSync(key: 'custom-rendezvous-server'))) &&
       validPublicKey(bind.mainGetOptionSync(key: 'key'));
 
   @override
@@ -650,9 +721,7 @@ class _ServerSettings extends StatefulWidget {
 }
 
 class _ServerSettingsState extends State<_ServerSettings> {
-  final _server = TextEditingController(
-    text: bind.mainGetOptionSync(key: 'custom-rendezvous-server'));
-  final _key = TextEditingController(text: bind.mainGetOptionSync(key: 'key'));
+  final _server = TextEditingController(text: _savedServerHost());
   bool _busy = false;
   String? _error;
   bool _lanCompat = bind.mainGetOptionSync(key: 'sindre-lan-compat') == 'Y';
@@ -677,7 +746,6 @@ class _ServerSettingsState extends State<_ServerSettings> {
   @override
   void dispose() {
     _server.dispose();
-    _key.dispose();
     super.dispose();
   }
 
@@ -702,13 +770,36 @@ class _ServerSettingsState extends State<_ServerSettings> {
     }
   }
 
+  Future<bool> _confirmFirstTrust(_ServerBootstrapInfo info) async {
+    return await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('首次连接此服务器'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('首次获取使用 HTTP。请将下方完整指纹与服务器管理员运行 SindreDeskServer info 输出的指纹核对；核对一致后再信任。'),
+            const SizedBox(height: 12),
+            SelectableText(info.fingerprint, style: const TextStyle(fontSize: 12)),
+            const SizedBox(height: 12),
+            const Text('保存后会固定服务器公钥；后续公钥变化时，SindreDesk 将阻止自动连接。'),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('核对后信任')),
+        ],
+      ),
+    ) == true;
+  }
+
   Future<void> _save() async {
     if (_busy) return;
     final server = _server.text.trim();
-    final key = _key.text.trim();
-    final clear = server.isEmpty && key.isEmpty;
-    if (!clear && (!validServer(server) || !validPublicKey(key))) {
-      setState(() => _error = '请输入有效的服务器 IPv4 / 域名及 32 字节 Base64 公钥');
+    if (server.isNotEmpty && !validServer(server)) {
+      setState(() => _error = '请输入有效的服务器 IPv4、IPv6 或域名');
       return;
     }
     setState(() { _busy = true; _error = null; });
@@ -716,47 +807,99 @@ class _ServerSettingsState extends State<_ServerSettings> {
     final oldKey = bind.mainGetOptionSync(key: 'key');
     final oldRelay = bind.mainGetOptionSync(key: 'relay-server');
     final oldApi = bind.mainGetOptionSync(key: 'api-server');
+    final oldAddress = bind.mainGetOptionSync(key: 'sindre-server-address');
+    final oldFingerprint = bind.mainGetOptionSync(key: 'sindre-server-fingerprint');
+    var configTouched = false;
+
     Future<void> restore() async {
       await bind.mainSetOption(key: 'key', value: '');
       await bind.mainSetOption(key: 'custom-rendezvous-server', value: oldServer);
       await bind.mainSetOption(key: 'relay-server', value: oldRelay);
       await bind.mainSetOption(key: 'api-server', value: oldApi);
       await bind.mainSetOption(key: 'key', value: oldKey);
+      await bind.mainSetOption(key: 'sindre-server-address', value: oldAddress);
+      await bind.mainSetOption(key: 'sindre-server-fingerprint', value: oldFingerprint);
       if (bind.mainGetOptionSync(key: 'custom-rendezvous-server') != oldServer ||
           bind.mainGetOptionSync(key: 'key') != oldKey ||
           bind.mainGetOptionSync(key: 'relay-server') != oldRelay ||
-          bind.mainGetOptionSync(key: 'api-server') != oldApi) {
+          bind.mainGetOptionSync(key: 'api-server') != oldApi ||
+          bind.mainGetOptionSync(key: 'sindre-server-address') != oldAddress ||
+          bind.mainGetOptionSync(key: 'sindre-server-fingerprint') != oldFingerprint) {
         throw StateError('恢复配置未生效');
       }
     }
+
     try {
-      // 先清空旧公钥，切换地址期间禁止新连接。
-      await bind.mainSetOption(key: 'key', value: '');
-      bool ok;
-      if (clear) {
+      if (server.isEmpty) {
+        configTouched = true;
+        await bind.mainSetOption(key: 'key', value: '');
         await bind.mainSetOption(key: 'custom-rendezvous-server', value: '');
         await bind.mainSetOption(key: 'relay-server', value: '');
         await bind.mainSetOption(key: 'api-server', value: '');
-        ok = true;
-      } else {
-        ok = await setServerConfig(null, null, ServerConfig(idServer: server, key: key));
+        await bind.mainSetOption(key: 'sindre-server-address', value: '');
+        await bind.mainSetOption(key: 'sindre-server-fingerprint', value: '');
+        if (bind.mainGetOptionSync(key: 'custom-rendezvous-server').isNotEmpty ||
+            bind.mainGetOptionSync(key: 'key').isNotEmpty ||
+            bind.mainGetOptionSync(key: 'relay-server').isNotEmpty) {
+          throw StateError('清除配置未完整生效');
+        }
+        if (mounted) Navigator.of(context).pop(true);
+        return;
       }
-      if (!ok || bind.mainGetOptionSync(key: 'custom-rendezvous-server') != server ||
-          bind.mainGetOptionSync(key: 'key') != key) {
-        throw StateError('配置未完整保存');
+
+      final bootstrap = await _fetchServerBootstrap(server);
+      final oldHost = _stripServerPort(oldAddress.isNotEmpty ? oldAddress : oldServer);
+      final sameServer = _stripIPv6Brackets(oldHost).toLowerCase() ==
+          _stripIPv6Brackets(server).toLowerCase();
+      if (sameServer && oldKey.isNotEmpty && oldKey != bootstrap.publicKey) {
+        if (mounted) setState(() => _error =
+            '服务器身份发生变化，已阻止自动替换。若确认服务器已重装，请先清空服务器地址，再重新添加。');
+        return;
       }
-      if (!mounted) return;
-      if (ok) {
-        Navigator.of(context).pop(true);
-      } else {
-        setState(() => _error = '保存失败');
+      if (!sameServer || oldKey.isEmpty) {
+        if (!mounted) return;
+        final trusted = await _confirmFirstTrust(bootstrap);
+        if (!trusted) {
+          if (mounted) setState(() => _error = '未保存服务器配置');
+          return;
+        }
       }
+
+      final host = _stripIPv6Brackets(server);
+      final endpointHost = host.contains(':') ? '[$host]' : host;
+      final idServer = '$endpointHost:${bootstrap.idServerPort}';
+      final relayServer = '$endpointHost:${bootstrap.relayServerPort}';
+      configTouched = true;
+      await bind.mainSetOption(key: 'key', value: '');
+      final ok = await setServerConfig(null, null, ServerConfig(
+        idServer: idServer,
+        relayServer: relayServer,
+        key: bootstrap.publicKey,
+      ));
+      if (!ok ||
+          bind.mainGetOptionSync(key: 'custom-rendezvous-server') != idServer ||
+          bind.mainGetOptionSync(key: 'relay-server') != relayServer ||
+          bind.mainGetOptionSync(key: 'key') != bootstrap.publicKey) {
+        throw StateError('服务器配置未完整保存');
+      }
+      await bind.mainSetOption(key: 'sindre-server-address', value: server);
+      await bind.mainSetOption(key: 'sindre-server-fingerprint', value: bootstrap.fingerprint);
+      if (bind.mainGetOptionSync(key: 'sindre-server-address') != server ||
+          bind.mainGetOptionSync(key: 'sindre-server-fingerprint') != bootstrap.fingerprint) {
+        throw StateError('服务器地址保存失败');
+      }
+      if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
-      try {
-        await restore();
-        if (mounted) setState(() => _error = '保存失败，已恢复原配置');
-      } catch (_) {
-        if (mounted) setState(() => _error = '保存及恢复失败，请重新配置');
+      if (configTouched) {
+        try {
+          await restore();
+          if (mounted) setState(() =>
+              _error = '服务器配置失败，已恢复原配置。请检查地址、网络及服务器 TCP 21120。');
+        } catch (_) {
+          if (mounted) setState(() => _error = '配置失败且恢复失败，请重新检查服务器设置');
+        }
+      } else if (mounted) {
+        setState(() => _error = '无法读取服务器信息，请检查 IP / 域名、网络及 TCP 21120');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -770,12 +913,19 @@ class _ServerSettingsState extends State<_ServerSettings> {
     content: SizedBox(width: 380, child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('服务器配置（跨网络连接）'),
-        TextField(controller: _server,
-          decoration: const InputDecoration(labelText: '服务器 IP / 域名')),
-        const SizedBox(height: 12),
-        TextField(controller: _key, autocorrect: false, enableSuggestions: false,
-          decoration: const InputDecoration(labelText: '服务器公钥')),
+        const Text('填写服务器 IP 或域名，其他连接配置自动完成'),
+        TextField(
+          controller: _server,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(labelText: '服务器 IP / 域名'),
+        ),
+        const SizedBox(height: 6),
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text('首次连接会保存服务器身份；后续身份变化时将阻止连接。',
+            style: TextStyle(fontSize: 12)),
+        ),
         if (_error != null) Padding(
           padding: const EdgeInsets.only(top: 12), child: Text(_error!)),
         const Divider(height: 24),

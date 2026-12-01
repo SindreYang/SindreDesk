@@ -11,9 +11,9 @@ Host：首页仅显示本机连接码、临时密码、服务器连接状态和�
 
 Client：首页仅显示对方数字连接码、密码、连接按钮和配置入口。禁止启动被控服务。连接后保留远程画面、触摸/鼠标键盘、显示器切换、剪贴板与可选文件传输。
 
-两端配置：服务器 IP/域名、公钥。缺少任一字段时禁止连接码模式，且不使用公共服务器。局域网模式必须经认证和加密；上游直接 IP 模式不应被视为安全实现。先验证服务器协商的 LAN P2P；离线 LAN 模式强制签名和加密，首次成功登录后固定设备公钥；首次连接不具备预先认证，限可信局域网使用。仍需实机验证及安全审查。
+两端配置：用户只填写服务器 IP/域名；客户端从服务器 TCP 21120 的只读 Bootstrap API 获取公钥和端口，首次确认后固定公钥，自动配置 ID Server 与 Relay Server。缺少有效 Bootstrap 信息或公钥时禁止连接码模式，且不使用公共服务器。局域网模式必须经认证和加密；上游直接 IP 模式不应被视为安全实现。先验证服务器协商的 LAN P2P；离线 LAN 模式强制签名和加密，首次成功登录后固定设备公钥；首次连接不具备预先认证，限可信局域网使用。仍需实机验证及安全审查。
 
-Server：Linux amd64 单文件运行器，内嵌 hbbs/hbbr，从持久目录启动，严格要求服务端密钥校验，同一目录只允许一个实例，任一子进程退出时停止另一进程；不替代上游协议。启动前检查 TCP/UDP 端口占用；提供可选 systemd 服务单元和状态查询；完整协议就绪探测仍待实现。公钥通过可信渠道交给使用者。
+Server：Linux amd64 Go 单文件运行器，内嵌 hbbs/hbbr，从持久目录启动，严格要求服务端密钥校验，同一目录只允许一个实例，任一子进程退出时停止另一进程；不替代上游协议。TCP 21120 提供只读 Bootstrap API；`info` 输出运行环境、端口、数据目录、公钥指纹，`connections` 查看审计，`export --format json` 导出 JSON。审计捕获 hbbs peer 注册及 hbbr Relay 配对日志，设备 ID 通过来源 IP 最近注册记录做尽力关联，共享 NAT 可能有歧义；客户端在会话授权和关闭时向 Bootstrap API 上报双方设备 ID，服务器以 HTTP 请求来源 IP 记录公网出口地址并计算客户端报告的会话时长；事件明确标记为 client_reported，HTTP 事件没有独立签名，不能作为不可抵赖审计。当前客户端尚未可靠暴露底层 direct/relay 类型及字节计数，故连接类型为 unknown，流量不填充。Bootstrap 目前为 HTTP。首次连接弹窗显示完整指纹，必须与服务器管理员在服务端运行 `SindreDeskServer info` 得到的指纹通过可信渠道核对；未核对时首次获取仍可能遭受中间人攻击。信任后客户端固定公钥，后续变化会拒绝连接。
 
 ## 平台
 
@@ -23,7 +23,7 @@ Android arm64-v8a：独立 applicationId；高通和联发科实机验证，遵�
 
 ## 发布目标（尚未产出）
 
-SindreDeskHost.exe、SindreDeskClient.exe、SindreDeskHost.AppImage、SindreDeskClient.AppImage、SindreDeskHost.apk、SindreDeskClient.apk、SindreDeskServer。
+v0.0.13：SindreDesk-linux-x64.deb、SindreDesk-windows-x64.exe、SindreDesk-android-arm64.apk、SindreDeskHost-windows-x64.exe、SindreDeskServer-linux-amd64。
 
 ## 验收清单
 

@@ -4,7 +4,7 @@
 
 - **被控端（Host）**：允许其他已认证设备连接本机。
 - **控制端（Client）**：连接其他设备。双向安装包通过标题栏切换这两种原有界面，Windows 另有仅被控安装包。
-- **Server（服务器）**：仅在跨网络使用连接码时需要自行部署。
+- **Server（服务器）**：仅在跨网络使用连接码时需要自行部署；客户端只需填写一次服务器 IP 或域名，公钥、ID Server 和 Relay Server 自动配置。
 
 > 当前为开发测试版。新界面和固定密码尚需跨平台构建与真机验收；请勿将其用于未经验证的生产或无人值守场景。
 
@@ -57,25 +57,33 @@
 
 <p><img src="docs/images/host-settings.svg" alt="客户端设置：服务器配置、局域网兼容模式及系统级开机自启" width="340"></p>
 
-*客户端设置界面示意（兼容模式默认关闭）。控制端设置同样提供服务器配置和局域网兼容模式。*
+*客户端设置界面示意（兼容模式默认关闭）。控制端和被控端均只需填写服务器 IP 或域名。*
 
 ## 3. 不同网络连接
 
 需要一台双方均可访问的自建 Linux x64 服务器，不使用公共服务器。
 
-1. 下载 `SindreDeskServer-linux-x64.tar.gz` 并解压。
+1. 下载单文件 `SindreDeskServer-linux-amd64`。
 2. 在 Linux 服务器运行：
 
 ```bash
-chmod +x SindreDeskServer
-./SindreDeskServer
+chmod +x SindreDeskServer-linux-amd64
+./SindreDeskServer-linux-amd64
 ```
 
-3. 记下启动时显示的服务器公钥，确保服务器 TCP 21115、TCP/UDP 21116、TCP 21117 可达。
-4. 在 Host 与 Client 右上角点击设置，填写相同的服务器 IP 或域名、公钥，保存。
+查看服务器信息和连接审计：
+
+```bash
+./SindreDeskServer-linux-amd64 info
+./SindreDeskServer-linux-amd64 connections
+./SindreDeskServer-linux-amd64 export --format json --since 7d --output connections.json
+```
+
+3. 确保服务器 TCP 21115、TCP/UDP 21116、TCP 21117、TCP 21120 可达。
+4. Host 与 Client 分别只需填写一次服务器 IP 或域名，首次将客户端显示的完整指纹与服务器 `SindreDeskServer info` 输出核对后保存；公钥、ID Server、Relay Server 自动配置。
 5. 在 Client 输入 Host 首页显示的连接码及固定密码，点击「连接设备」。
 
-不再使用跨网络功能时，可在两端设置中同时清空服务器地址和公钥。服务器升级请保留原有数据目录，避免公钥改变。局域网仍可直接使用 IP。
+不再使用跨网络功能时，可在两端设置中清空服务器地址。服务器升级请保留原有数据目录，避免公钥改变。局域网仍可直接使用 IP。服务端支持 `SindreDeskServer info`、`connections` 和 `export --format json`。
 
 更多服务器安装、开机自启与备份方式见 [服务器及系统服务指南](docs/deployment.md)。
 
@@ -101,7 +109,7 @@ chmod +x SindreDeskServer
 | 提示设备已变化 | 确认目标 IP 和设备；确实更换设备时，在设置中清除局域网信任记录 |
 | 密码错误 | 核对 Host 当前固定密码；确认是否已被修改 |
 | 黑屏或无法控制 | 检查 Host 共享状态、屏幕捕获及无障碍权限 |
-| 跨网络连不上 | 确认双方服务器地址和公钥一致、服务器端口可达 |
+| 跨网络连不上 | 确认双方填写相同服务器 IP 或域名，且 TCP 21120 Bootstrap API 可达、服务器端口可达 |
 | Release 没有安装包 | 查看对应版本构建记录；成功产物才能下载 |
 
 局域网直连仅支持私有 IPv4，使用 TCP 32118（连接）和 UDP 32119（发现）。仅在可信局域网开放，不向公网映射 Host 直连端口。

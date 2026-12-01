@@ -324,6 +324,59 @@ android:name=".PermissionRequestTransparentActivity"'''
         self.assertIn('activity.packageName == "com.sindre.desk.client"',
                       module.patch_android_activity(activity, "client"))
 
+
+    def test_native_branding_covers_system_surfaces(self):
+        android = '''const DEFAULT_NOTIFY_TITLE = "RustDesk"
+        val channelName = "RustDesk Service"
+        val channelDescription = "RustDesk Service Channel"
+        val virtualDisplay = "RustDeskVD"
+        val wakeLock = "rustdesk:wakelock"
+        translate("Show RustDesk")'''
+        patched = module.patch_android_kotlin_branding(android, "dual")
+        for old in ("RustDesk", "rustdesk:wakelock"):
+            self.assertNotIn(old, patched)
+        self.assertIn('"SindreDesk"', patched)
+        self.assertIn('"Show SindreDesk"', patched)
+        self.assertIn('"SindreDeskVD"', patched)
+
+        linux = '''const char* channel = "org.rustdesk.rustdesk/side_buttons";
+        "org.rustdesk.rustdesk/host";
+        gtk_header_bar_set_title(header_bar, "rustdesk");
+        gtk_window_set_title(window, "rustdesk");'''
+        patched_linux = module.patch_linux_native_branding(linux, "dual")
+        self.assertNotIn("org.rustdesk.rustdesk", patched_linux)
+        self.assertIn("com.sindre.desk.dual/side_buttons", patched_linux)
+        self.assertIn('gtk_window_set_title(window, "SindreDesk")', patched_linux)
+
+        resource = '''VALUE "FileDescription", "RustDesk Remote Desktop"
+        VALUE "OriginalFilename", "rustdesk.exe"
+        VALUE "InternalName", "rustdesk"
+        VALUE "ProductName", "RustDesk"'''
+        patched_resource = module.patch_windows_resource_metadata(resource, "host")
+        for old in ("RustDesk", "rustdesk.exe", '"rustdesk"'):
+            self.assertNotIn(old, patched_resource)
+        self.assertIn('"InternalName", "SindreDeskHost"', patched_resource)
+        self.assertIn('"ProductName", "SindreDesk"', patched_resource)
+
+        helper = '''let dir = get_temp_dir().join("rustdesk-sciter");
+        let dst = dir.join("rustdesk.exe");'''
+        patched_helper = module.patch_windows_helper_branding(helper)
+        self.assertNotIn("rustdesk-sciter", patched_helper)
+        self.assertNotIn('dir.join("rustdesk.exe")', patched_helper)
+
+    def test_server_configuration_is_single_address(self):
+        ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
+        self.assertIn("_fetchServerBootstrap(server)", ui)
+        self.assertIn("服务器 IP / 域名", ui)
+        self.assertIn("relayServer: relayServer", ui)
+        self.assertIn("key: bootstrap.publicKey", ui)
+        self.assertIn("sindre-server-fingerprint", ui)
+        self.assertIn("SelectableText(info.fingerprint", ui)
+        self.assertIn("SindreDeskServer info", ui)
+        self.assertNotIn("final _key = TextEditingController", ui)
+        self.assertIn("validServer(_stripServerPort(bind.mainGetOptionSync", ui)
+        self.assertEqual(ui.count("class _ServerSettings extends"), 1)
+
     def test_desktop_icon_format(self):
         import struct
         png, ico = module.desktop_icon_files()
