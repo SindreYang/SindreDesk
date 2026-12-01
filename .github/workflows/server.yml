@@ -133,7 +133,6 @@ jobs:
     if: github.event_name == 'release'
     needs: [integration, compatibility]
     name: Publish verified server package
-    needs: integration
     runs-on: ubuntu-latest
     permissions:
       contents: write
