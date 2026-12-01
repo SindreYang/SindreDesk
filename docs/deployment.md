@@ -88,3 +88,13 @@ Linux（systemd 桌面环境）：使用 `sudo apt install ./SindreDesk-linux-x6
 
 
 局域网兼容模式仅用于可信网络内临时排查，两端都需要在设置开启；默认关闭。开启后加密握手失败允许非加密直连，仍要求固定密码。测试后关闭，不用于跨网连接。
+
+
+Linux 服务端发布为单文件 `SindreDeskServer-linux-amd64`，Go 可执行文件内嵌 hbbs/hbbr，不需要 Go、Rust 或 Docker 运行环境。下载后执行：
+
+```bash
+chmod +x SindreDeskServer-linux-amd64
+sudo ./SindreDeskServer-linux-amd64
+```
+
+程序以前台方式运行，使用 Ctrl+C 或 SIGTERM 停止。生产环境可由 systemd 管理；数据目录默认在运行用户的配置目录，root 运行时若存在 `/var/lib/sindredesk` 则自动使用该目录。
