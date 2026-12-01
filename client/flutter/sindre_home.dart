@@ -842,7 +842,8 @@ class _ServerSettingsState extends State<_ServerSettings> {
 
       final bootstrap = await _fetchServerBootstrap(server);
       final oldHost = _stripServerPort(oldAddress.isNotEmpty ? oldAddress : oldServer);
-      final sameServer = oldHost.toLowerCase() == server.toLowerCase();
+      final sameServer = _stripIPv6Brackets(oldHost).toLowerCase() ==
+          _stripIPv6Brackets(server).toLowerCase();
       if (sameServer && oldKey.isNotEmpty && oldKey != bootstrap.publicKey) {
         if (mounted) setState(() => _error =
             '服务器身份发生变化，已阻止自动替换。若确认服务器已重装，请先清空服务器地址，再重新添加。');

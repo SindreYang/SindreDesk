@@ -152,11 +152,11 @@ func run() error {
 			if start < 0 {
 				start = 0
 			}
-			fmt.Printf("%-25s %-18s %-8s %-24s %-24s %s\n", "TIME", "EVENT", "TYPE", "SOURCE IP", "TARGET IP", "STATUS")
+			fmt.Printf("%-25s %-18s %-8s %-18s %-18s %-24s %-24s %s\n", "TIME", "EVENT", "TYPE", "SOURCE ID", "TARGET ID", "SOURCE IP", "TARGET IP", "STATUS")
 			for _, event := range events[start:] {
-				fmt.Printf("%-25s %-18s %-8s %-24s %-24s %s\n",
+				fmt.Printf("%-25s %-18s %-8s %-18s %-18s %-24s %-24s %s\n",
 					event.Timestamp.Format(time.RFC3339), event.Event, event.ConnectionType,
-					event.SourceIP, event.TargetIP, event.Status)
+					event.SourceID, event.TargetID, event.SourceIP, event.TargetIP, event.Status)
 			}
 			return nil
 		case "export":
