@@ -4,15 +4,14 @@
 
 ### 3.1 下载并运行
 
-下载 Release 中的单文件 `SindreDeskServer-linux-amd64`，或从 Server CI Artifacts 下载 `SindreDeskServer-linux-x64-ci` 后使用其中的 `SindreDeskServer`：
+Release 提供单文件 `SindreDeskServer-linux-amd64`，Go 可执行文件内嵌 hbbs/hbbr。无需安装 Go、Rust、Docker 或单独下载 hbbs/hbbr：
 
 ```bash
-sha256sum -c SHA256SUMS
 chmod +x SindreDeskServer-linux-amd64
 ./SindreDeskServer-linux-amd64
 ```
 
-以普通 Linux 用户运行，不需要额外安装 Go 或单独启动 hbbs/hbbr。运行器首次启动时生成密钥，控制台输出服务端公钥、数据目录以及 TCP 端口就绪信息。保持进程运行；Ctrl+C 停止。
+服务以前台方式运行，Ctrl+C 或 SIGTERM 停止。首次启动自动生成服务端密钥，并输出公钥、数据目录及端口就绪状态。CI Artifacts 另包含 `SindreDeskServer` 与 `SHA256SUMS`，下载后先执行 `sha256sum -c SHA256SUMS`。
 
 ### 3.2 数据和密钥
 
@@ -20,7 +19,7 @@ chmod +x SindreDeskServer-linux-amd64
 
 ```bash
 export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
-./SindreDeskServer
+./SindreDeskServer-linux-amd64
 ```
 
 目录必须不是符号链接，权限为 0700 或更严格。相同目录只允许一个服务端实例。另开终端、使用同一数据目录，可读取公钥：
@@ -46,7 +45,7 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 
 ```bash
 export SINDREDESK_RELAY=remote.example.com:21117
-./SindreDeskServer
+./SindreDeskServer-linux-amd64
 ```
 
 连接审计：
@@ -64,8 +63,9 @@ export SINDREDESK_RELAY=remote.example.com:21117
 可选 systemd 部署（Linux 管理员执行；先确认未运行其他实例）：
 
 ```bash
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin sindredesk
-sudo install -m 0755 SindreDeskServer /usr/local/bin/SindreDeskServer
+sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin sindredesk
+sudo install -d -o sindredesk -g sindredesk -m 0700 /var/lib/sindredesk
+sudo install -m 0755 SindreDeskServer-linux-amd64 /usr/local/bin/SindreDeskServer
 sudo install -m 0644 deploy/sindredesk-server.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now sindredesk-server
