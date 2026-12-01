@@ -28,7 +28,7 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 ./SindreDeskServer key
 ```
 
-公钥为 32 字节 Base64 字符串。客户端只需填写服务器 IP 或域名，首次连接确认指纹后自动读取公钥并配置 ID Server/Relay Server；不需要手动复制密钥。不要分享私钥。升级时保留数据目录，否则重新生成密钥后客户端需要重新建立信任。需要备份时先停止服务，妥善保管整个目录。
+公钥为 32 字节 Base64 字符串。客户端只需填写服务器 IP 或域名，首次连接时，将客户端显示的完整指纹与服务端 `SindreDeskServer info` 输出通过可信渠道核对；核对后自动读取公钥并配置 ID Server/Relay Server，不需要手动复制密钥。Bootstrap 使用 HTTP，未核对指纹的首次获取仍可能遭受中间人攻击。不要分享私钥。升级时保留数据目录，否则重新生成密钥后客户端需要重新建立信任。需要备份时先停止服务，妥善保管整个目录。
 
 ### 3.3 网络端口
 
