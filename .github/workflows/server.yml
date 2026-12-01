@@ -77,6 +77,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - distro: Ubuntu 20.04
+            image: ubuntu:20.04
           - distro: Ubuntu 22.04
             image: ubuntu:22.04
           - distro: Ubuntu 24.04
