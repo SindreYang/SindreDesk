@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'build-server')
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.label.name == 'build-server' || github.event.label.name == 'build-client-packages'))
     name: Unit tests, static checks and Linux x64 build
     runs-on: ubuntu-latest
     defaults:
@@ -42,7 +42,7 @@ jobs:
             exit 1
           fi
   integration:
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'build-server')
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.label.name == 'build-server' || github.event.label.name == 'build-client-packages'))
     name: Linux x64 server integration
     needs: test
     runs-on: ubuntu-latest
