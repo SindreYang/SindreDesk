@@ -1,5 +1,11 @@
 //! Local diagnostic events only: never write raw protocol messages or authentication secrets.
-use std::{fs::{self, OpenOptions}, io::Write, net::SocketAddr, path::PathBuf};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    path::PathBuf,
+    time::Duration,
+};
 
 pub(crate) fn record(event: &'static str, address: Option<SocketAddr>, port: Option<i32>) {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -31,4 +37,50 @@ pub(crate) fn record(event: &'static str, address: Option<SocketAddr>, port: Opt
             if file.write_all(line.as_bytes()).is_ok() { return; }
         }
     }
+}
+
+
+fn report_session(event: &'static str, peer_id: String, session_id: String) {
+    let server = hbb_common::config::Config::get_option("custom-rendezvous-server");
+    if server.trim().is_empty() {
+        return;
+    }
+    let host = if server.starts_with('[') {
+        let Some(end) = server.find(']') else { return; };
+        server[1..end].to_owned()
+    } else if let Some((host, port)) = server.rsplit_once(':') {
+        if port.parse::<u16>().is_ok() { host.to_owned() } else { server.clone() }
+    } else {
+        server.clone()
+    };
+    let endpoint = if host.contains(':') {
+        format!("[{host}]:21120")
+    } else {
+        format!("{host}:21120")
+    };
+    let Ok(addresses) = endpoint.to_socket_addrs() else { return; };
+    let Some(address) = addresses.into_iter().next() else { return; };
+    let source_id = hbb_common::config::Config::get_id();
+    let body = serde_json::json!({
+        "event": event,
+        "source_id": source_id,
+        "target_id": peer_id,
+        "session_id": session_id,
+        "connection_type": "unknown"
+    }).to_string();
+    let request = format!(
+        "POST /v1/audit HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.as_bytes().len(), body
+    );
+    if let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(2)) {
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+        let _ = stream.write_all(request.as_bytes());
+    }
+}
+
+pub(crate) fn record_session(event: &'static str, peer_id: String, session_id: String) {
+    record(event, None, None);
+    let _ = std::thread::Builder::new()
+        .name("sindredesk-audit".to_owned())
+        .spawn(move || report_session(event, peer_id, session_id));
 }

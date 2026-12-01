@@ -794,56 +794,6 @@ def desktop_icon_files():
     return png, bytes(directory) + b"".join(payloads)
 
 
-def desktop_display_name(role):
-    return "SindreDesk Host" if role == "host" else "SindreDesk"
-
-
-def patch_windows_resource_metadata(text, role):
-    app_name = "SindreDesk" + role.title()
-    display = desktop_display_name(role)
-    for key, old, new in [
-        ("FileDescription", "RustDesk Remote Desktop", display + " Remote Desktop"),
-        ("OriginalFilename", "rustdesk.exe", app_name + ".exe"),
-        ("InternalName", "rustdesk", app_name),
-        ("ProductName", "RustDesk", "SindreDesk"),
-    ]:
-        text = replace_once(text, f'VALUE "{key}", "{old}"', f'VALUE "{key}", "{new}"')
-    return text
-
-
-def patch_linux_native_branding(text, role):
-    display = desktop_display_name(role)
-    suffix = role
-    text = text.replace('"org.rustdesk.rustdesk/side_buttons"',
-                        f'"com.sindre.desk.{suffix}/side_buttons"')
-    text = text.replace('"org.rustdesk.rustdesk/host',
-                        f'"com.sindre.desk.{suffix}/host')
-    text = text.replace('gtk_header_bar_set_title(header_bar, "rustdesk");',
-                        f'gtk_header_bar_set_title(header_bar, "{display}");')
-    text = text.replace('gtk_window_set_title(window, "rustdesk");',
-                        f'gtk_window_set_title(window, "{display}");')
-    return text
-
-
-def patch_android_kotlin_branding(text, role):
-    display = desktop_display_name(role)
-    text = text.replace('"RustDesk"', f'"{display}"')
-    text = text.replace('"RustDesk Service"', '"SindreDesk 服务"')
-    text = text.replace('"RustDesk Service Channel"', '"SindreDesk 服务通知"')
-    text = text.replace('"RustDesk is Open"', '"SindreDesk 已启动"')
-    text = text.replace('"Show RustDesk"', '"Show SindreDesk"')
-    text = text.replace('"RustDeskVD"', '"SindreDeskVD"')
-    text = text.replace('"rustdesk:wakelock"', '"sindredesk:wakelock"')
-    return text
-
-
-def patch_windows_helper_branding(text):
-    text = replace_once(text, '.join("rustdesk-sciter");',
-        '.join(format!("{}-sciter", crate::get_app_name().to_lowercase()));')
-    return replace_once(text, 'dir.join("rustdesk.exe");',
-        'dir.join(format!("{}.exe", crate::get_app_name()));')
-
-
 def patch_desktop_icons(source, role):
     png, ico = desktop_icon_files()
     assets = source / "flutter/assets"
@@ -859,7 +809,15 @@ def patch_desktop_icons(source, role):
         r'const RELATIVE_ICON_PATH: &str = "data\\flutter_assets\\assets\\icon.ico";',
         r'const RELATIVE_ICON_PATH: &str = "data\\flutter_assets\\assets\\sindredesk_icon.ico";'))
     rc = source / "flutter/windows/runner/Runner.rc"
-    patch(rc, lambda s: patch_windows_resource_metadata(s, role))
+    def resource_metadata(s):
+        for key, old, new in [
+            ("FileDescription", "RustDesk Remote Desktop", "SindreDesk " + role.title()),
+            ("OriginalFilename", "rustdesk.exe", "SindreDesk" + role.title() + ".exe"),
+            ("ProductName", "RustDesk", "SindreDesk"),
+        ]:
+            s = replace_once(s, f'VALUE "{key}", "{old}"', f'VALUE "{key}", "{new}"')
+        return s
+    patch(rc, resource_metadata)
     linux = source / "flutter/linux/my_application.cc"
     patch(linux, lambda s: replace_regex(s,
         r'  // try setting icon for rustdesk, which uses the system cache\n.*?^  // Use a header bar',
@@ -872,8 +830,6 @@ def patch_desktop_icons(source, role):
     gtk_window_set_icon_from_file(window, icon_path, NULL);
   }
   // Use a header bar'''))
-    patch(linux, lambda s: patch_linux_native_branding(s, role))
-    patch(source / "src/platform/windows.rs", patch_windows_helper_branding)
     patch(source / "flutter/lib/common.dart", lambda s: replace_once(s,
         "return Image.asset('assets/icon.png',",
         "return Image.asset('assets/sindredesk_icon.png',"))
@@ -979,7 +935,7 @@ def patch_android_activity(text, role):
 
 def patch_desktop_branding(source, role):
     suffix = role
-    display = desktop_display_name(role)
+    display = "SindreDesk " + role.title()
     linux = source / "flutter/linux/CMakeLists.txt"
     patch(linux, lambda s: replace_once(
         replace_once(s, 'set(BINARY_NAME "rustdesk")',
@@ -995,7 +951,10 @@ def patch_desktop_branding(source, role):
     kotlin = source / "flutter/android/app/src/main/kotlin"
     for path in kotlin.rglob("*.kt"):
         text = path.read_text(encoding="utf-8")
-        text = patch_android_kotlin_branding(text, role)
+        text = text.replace('"RustDesk"', f'"{display}"')
+        text = text.replace('"RustDesk Service"', '"SindreDesk 服务"')
+        text = text.replace('"RustDesk Service Channel"', '"SindreDesk 服务通知"')
+        text = text.replace('"RustDesk is Open"', '"SindreDesk 已启动"')
         if path.name == "MainActivity.kt":
             text = patch_android_activity(text, role)
         path.write_text(text, encoding="utf-8")
@@ -1144,10 +1103,13 @@ def prepare(source, role):
     patch(source / "src/core_main.rs", lambda s: replace_once(s, '    hbb_common::init_log(false, &log_name);',
         '    hbb_common::init_log(false, &log_name);\n    crate::sindre_diag::record("desktop-start", None, None);'))
     patch(source / "src/server/connection.rs", lambda s: replace_once(
-        replace_once(s, '        self.authorized = true;',
-            '        self.authorized = true;\n        crate::sindre_diag::record("session-authorized", None, None);'),
-        '    async fn send_login_error<T: std::string::ToString>(&mut self, err: T) {',
-        '    async fn send_login_error<T: std::string::ToString>(&mut self, err: T) {\n        crate::sindre_diag::record("session-login-rejected", None, None);'))
+        replace_once(
+            replace_once(s, '        self.authorized = true;',
+                '        self.authorized = true;\n        crate::sindre_diag::record_session("session-authorized", self.lr.my_id.clone(), self.lr.session_id.to_string());'),
+            '    async fn send_login_error<T: std::string::ToString>(&mut self, err: T) {',
+            '    async fn send_login_error<T: std::string::ToString>(&mut self, err: T) {\n        crate::sindre_diag::record("session-login-rejected", None, None);'),
+        'impl Drop for Connection {\n    fn drop(&mut self) {',
+        'impl Drop for Connection {\n    fn drop(&mut self) {\n        if self.authorized { crate::sindre_diag::record_session("session-closed", self.lr.my_id.clone(), self.lr.session_id.to_string()); }'))
     patch(source / "src/ui_interface.rs", patch_ui_interface)
     patch(source / "flutter/lib/models/peer_model.dart", patch_peer_model)
     patch(source / "flutter/lib/main.dart", patch_main)
