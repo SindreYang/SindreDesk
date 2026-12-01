@@ -371,6 +371,8 @@ android:name=".PermissionRequestTransparentActivity"'''
         self.assertIn("relayServer: relayServer", ui)
         self.assertIn("key: bootstrap.publicKey", ui)
         self.assertIn("sindre-server-fingerprint", ui)
+        self.assertIn("SelectableText(info.fingerprint", ui)
+        self.assertIn("SindreDeskServer info", ui)
         self.assertNotIn("final _key = TextEditingController", ui)
         self.assertIn("validServer(_stripServerPort(bind.mainGetOptionSync", ui)
         self.assertEqual(ui.count("class _ServerSettings extends"), 1)
