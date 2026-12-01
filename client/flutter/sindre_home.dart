@@ -771,18 +771,25 @@ class _ServerSettingsState extends State<_ServerSettings> {
   }
 
   Future<bool> _confirmFirstTrust(_ServerBootstrapInfo info) async {
-    final shortFingerprint = info.fingerprint.length > 27
-        ? '${info.fingerprint.substring(0, 27)}…'
-        : info.fingerprint;
     return await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: const Text('首次连接此服务器'),
-        content: Text('将保存此服务器的身份信息。指纹：$shortFingerprint\n\n请确认输入的 IP 或域名属于你信任的服务器。后续公钥发生变化时，SindreDesk 会阻止自动连接。'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('首次获取使用 HTTP。请将下方完整指纹与服务器管理员运行 SindreDeskServer info 输出的指纹核对；核对一致后再信任。'),
+            const SizedBox(height: 12),
+            SelectableText(info.fingerprint, style: const TextStyle(fontSize: 12)),
+            const SizedBox(height: 12),
+            const Text('保存后会固定服务器公钥；后续公钥变化时，SindreDesk 将阻止自动连接。'),
+          ],
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('信任并保存')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('核对后信任')),
         ],
       ),
     ) == true;
