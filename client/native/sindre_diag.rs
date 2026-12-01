@@ -1,4 +1,4 @@
-//! Local diagnostic events only: never write raw protocol messages or authentication secrets.
+//! Local diagnostic logging and best-effort session audit reporting; never write protocol payloads or secrets.
 use std::{
     fs::{self, OpenOptions},
     io::Write,

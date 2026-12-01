@@ -25,20 +25,20 @@ const (
 )
 
 type auditEvent struct {
-	Timestamp       time.Time §json:"timestamp"§
-	Source          string    §json:"source"§
-	Event           string    §json:"event"§
-	SourceIP        string    §json:"source_ip,omitempty"§
-	TargetIP        string    §json:"target_ip,omitempty"§
-	SourceID        string    §json:"source_id,omitempty"§
-	TargetID        string    §json:"target_id,omitempty"§
-	ConnectionType  string    §json:"connection_type,omitempty"§
-	Status          string    §json:"status,omitempty"§
-	SessionID       string    §json:"session_id,omitempty"§
-	DurationSeconds int64     §json:"duration_seconds,omitempty"§
-	BytesSent       int64     §json:"bytes_sent,omitempty"§
-	BytesReceived   int64     §json:"bytes_received,omitempty"§
-	Correlation     string    §json:"correlation,omitempty"§
+	Timestamp       time.Time `json:"timestamp"`
+	Source          string    `json:"source"`
+	Event           string    `json:"event"`
+	SourceIP        string    `json:"source_ip,omitempty"`
+	TargetIP        string    `json:"target_ip,omitempty"`
+	SourceID        string    `json:"source_id,omitempty"`
+	TargetID        string    `json:"target_id,omitempty"`
+	ConnectionType  string    `json:"connection_type,omitempty"`
+	Status          string    `json:"status,omitempty"`
+	SessionID       string    `json:"session_id,omitempty"`
+	DurationSeconds int64     `json:"duration_seconds,omitempty"`
+	BytesSent       int64     `json:"bytes_sent,omitempty"`
+	BytesReceived   int64     `json:"bytes_received,omitempty"`
+	Correlation     string    `json:"correlation,omitempty"`
 }
 
 type relayRequest struct {
@@ -47,11 +47,11 @@ type relayRequest struct {
 }
 
 type clientAuditRequest struct {
-	Event          string §json:"event"§
-	SourceID       string §json:"source_id"§
-	TargetID       string §json:"target_id"§
-	SessionID      string §json:"session_id"§
-	ConnectionType string §json:"connection_type"§
+	Event          string `json:"event"`
+	SourceID       string `json:"source_id"`
+	TargetID       string `json:"target_id"`
+	SessionID      string `json:"session_id"`
+	ConnectionType string `json:"connection_type"`
 }
 
 type clientRateWindow struct {
