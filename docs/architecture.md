@@ -23,7 +23,7 @@ Android arm64-v8a：独立 applicationId；高通和联发科实机验证，遵�
 
 ## 发布目标（尚未产出）
 
-SindreDeskHost.exe、SindreDeskClient.exe、SindreDeskHost.AppImage、SindreDeskClient.AppImage、SindreDeskHost.apk、SindreDeskClient.apk、SindreDeskServer。
+v0.0.13：SindreDesk-linux-x64.deb、SindreDesk-windows-x64.exe、SindreDesk-android-arm64.apk、SindreDeskHost-windows-x64.exe、SindreDeskServer-linux-amd64。
 
 ## 验收清单
 

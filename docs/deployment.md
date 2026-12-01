@@ -4,12 +4,12 @@
 
 ### 3.1 下载并运行
 
-在 Server CI 成功任务的 Artifacts 中下载 `SindreDeskServer-linux-x64-ci`，解压后执行：
+下载 Release 中的单文件 `SindreDeskServer-linux-amd64`，或从 Server CI Artifacts 下载 `SindreDeskServer-linux-x64-ci` 后使用其中的 `SindreDeskServer`：
 
 ```bash
 sha256sum -c SHA256SUMS
-chmod +x SindreDeskServer
-./SindreDeskServer
+chmod +x SindreDeskServer-linux-amd64
+./SindreDeskServer-linux-amd64
 ```
 
 以普通 Linux 用户运行，不需要额外安装 Go 或单独启动 hbbs/hbbr。运行器首次启动时生成密钥，控制台输出服务端公钥、数据目录以及 TCP 端口就绪信息。保持进程运行；Ctrl+C 停止。
@@ -29,7 +29,7 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 ./SindreDeskServer key
 ```
 
-公钥为 32 字节 Base64 字符串，复制给 Host 和 Client；不要分享私钥。升级时保留数据目录，否则重新生成密钥后两端需要重新配置。需要备份时先停止服务，妥善保管整个目录。
+公钥为 32 字节 Base64 字符串。客户端只需填写服务器 IP 或域名，首次连接确认指纹后自动读取公钥并配置 ID Server/Relay Server；不需要手动复制密钥。不要分享私钥。升级时保留数据目录，否则重新生成密钥后客户端需要重新建立信任。需要备份时先停止服务，妥善保管整个目录。
 
 ### 3.3 网络端口
 
@@ -38,6 +38,7 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 | TCP | 21115 | NAT 类型检测 |
 | TCP / UDP | 21116 | 注册、心跳、连接协商 |
 | TCP | 21117 | 中继 |
+| TCP | 21120 | 客户端自动读取服务器公钥和端口信息、上报会话审计 |
 
 服务器部署时，局域网使用服务器私有 IPv4；跨网络使用双方可访问的公网 IP 或域名，并配置防火墙、云安全组及必要端口映射。Host/Client 的无服务器局域网直连另使用 TCP 32118，设备发现使用 UDP 32119；只在可信网络的私有配置文件中开放这两个端口。公网部署不要开放 Host 的 32118 端口。上游可能监听额外 WebSocket 端口，本项目不要求对外开放这些端口。
 
@@ -58,22 +59,22 @@ export SINDREDESK_RELAY=remote.example.com:21117
 ./SindreDeskServer export --format json --since 7d --output connections.json
 ```
 
-`connections.jsonl` 采用 0600 权限并按 10 MiB 轮转，保留 5 份。当前服务端直接观测 hbbs 注册和 hbbr 中继事件；中继双方设备 ID 根据来源 IP 最近一次注册记录尽力关联，共享 NAT 下可能不准确。P2P 直连不会经过服务端，尚不能从 hbbs/hbbr 日志确认实际直连成功、精确时长或流量。
+`connections.jsonl` 采用 0600 权限并按 10 MiB 轮转，保留 5 份。当前服务端直接观测 hbbs 注册和 hbbr 中继事件；中继双方设备 ID 根据来源 IP 最近一次注册记录尽力关联，共享 NAT 下可能不准确。客户端在会话授权/关闭时另行上报双方设备 ID，服务端记录 HTTP 请求来源 IP 并计算客户端报告时长。客户端事件标记为 `client_reported`，设备 ID 来自客户端且未独立签名，仅用于运维参考。当前底层 direct/relay 类型及字节数尚未可靠暴露，连接类型记为 `unknown`，不伪造流量。
 
 可选 systemd 部署（Linux 管理员执行；先确认未运行其他实例）：
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin sindredesk
 sudo install -m 0755 SindreDeskServer /usr/local/bin/SindreDeskServer
-sudo install -m 0644 deploy/sindredesk.service /etc/systemd/system/
+sudo install -m 0644 deploy/sindredesk-server.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now sindredesk
-sudo systemctl status sindredesk
-sudo journalctl -u sindredesk -f
-sudo -u sindredesk env SINDREDESK_DATA_DIR=/var/lib/sindredesk /usr/local/bin/SindreDeskServer key
+sudo systemctl enable --now sindredesk-server
+sudo systemctl status sindredesk-server
+sudo journalctl -u sindredesk-server -f
+sudo env SINDREDESK_DATA_DIR=/var/lib/sindredesk /usr/local/bin/SindreDeskServer info
 ```
 
-服务单元从对应源码版本获取；已有用户时跳过 useradd。systemd 在异常退出时重启，密钥保留在 /var/lib/sindredesk。手动运行可用同一数据目录执行 `./SindreDeskServer status` 查询进程锁与 TCP 端口状态；这不是协议认证检查。
+服务单元随仓库提供；已有用户时跳过 useradd。systemd 在异常退出时重启，密钥保留在 /var/lib/sindredesk。手动运行可用同一数据目录执行 `./SindreDeskServer status` 查询进程锁与 TCP 端口状态；这不是协议认证检查。
 
 
 ### 电脑被控端系统级开机自启
@@ -90,11 +91,4 @@ Linux（systemd 桌面环境）：使用 `sudo apt install ./SindreDesk-linux-x6
 局域网兼容模式仅用于可信网络内临时排查，两端都需要在设置开启；默认关闭。开启后加密握手失败允许非加密直连，仍要求固定密码。测试后关闭，不用于跨网连接。
 
 
-Linux 服务端发布为单文件 `SindreDeskServer-linux-amd64`，Go 可执行文件内嵌 hbbs/hbbr，不需要 Go、Rust 或 Docker 运行环境。下载后执行：
 
-```bash
-chmod +x SindreDeskServer-linux-amd64
-sudo ./SindreDeskServer-linux-amd64
-```
-
-程序以前台方式运行，使用 Ctrl+C 或 SIGTERM 停止。生产环境可由 systemd 管理；数据目录默认在运行用户的配置目录，root 运行时若存在 `/var/lib/sindredesk` 则自动使用该目录。

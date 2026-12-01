@@ -63,16 +63,16 @@
 
 需要一台双方均可访问的自建 Linux x64 服务器，不使用公共服务器。
 
-1. 下载 `SindreDeskServer-linux-x64.tar.gz` 并解压。
+1. 下载单文件 `SindreDeskServer-linux-amd64`。
 2. 在 Linux 服务器运行：
 
 ```bash
-chmod +x SindreDeskServer
-./SindreDeskServer
+chmod +x SindreDeskServer-linux-amd64
+./SindreDeskServer-linux-amd64
 ```
 
 3. 确保服务器 TCP 21115、TCP/UDP 21116、TCP 21117、TCP 21120 可达。
-4. Host 与 Client 分别在设置中填写一次服务器 IP 或域名，首次确认服务器身份后保存；公钥、ID Server、Relay Server 自动配置。
+4. Host 与 Client 分别只需填写一次服务器 IP 或域名，首次确认服务器身份后保存；公钥、ID Server、Relay Server 自动配置。
 5. 在 Client 输入 Host 首页显示的连接码及固定密码，点击「连接设备」。
 
 不再使用跨网络功能时，可在两端设置中清空服务器地址。服务器升级请保留原有数据目录，避免公钥改变。局域网仍可直接使用 IP。服务端支持 `SindreDeskServer info`、`connections` 和 `export --format json`。
