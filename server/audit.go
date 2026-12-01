@@ -63,8 +63,9 @@ type auditStore struct {
 	mu            sync.Mutex
 	path          string
 	pendingRelays map[string]relayRequest
-	activeRelays  map[string]string
-	peerByIP      map[string]string
+	activeRelays      map[string]string
+	activeRelayStart map[string]time.Time
+	peerByIP          map[string]string
 	clientRate    map[string]clientRateWindow
 	activeClients map[string]time.Time
 }
@@ -74,6 +75,7 @@ func newAuditStore(dir string) *auditStore {
 		path: filepath.Join(dir, "connections.jsonl"),
 		pendingRelays: make(map[string]relayRequest),
 		activeRelays: make(map[string]string),
+		activeRelayStart: make(map[string]time.Time),
 		peerByIP: make(map[string]string),
 		clientRate: make(map[string]clientRateWindow),
 		activeClients: make(map[string]time.Time),
@@ -158,6 +160,11 @@ func (s *auditStore) allowClientReport(ip string) bool {
 	if window.count >= 30 {
 		return false
 	}
+	if len(s.clientRate) > 4096 {
+		for key, old := range s.clientRate {
+			if now.Sub(old.start) > 10*time.Minute { delete(s.clientRate, key) }
+		}
+	}
 	window.count++
 	s.clientRate[ip] = window
 	return true
@@ -169,6 +176,9 @@ func (s *auditStore) recordClientEvent(request clientAuditRequest, sourceIP stri
 	status := "connected"
 	var duration int64
 	s.mu.Lock()
+	for activeKey, started := range s.activeClients {
+		if now.Sub(started) > 24*time.Hour { delete(s.activeClients, activeKey) }
+	}
 	if request.Event == "session-authorized" {
 		s.activeClients[key] = now
 	} else {
@@ -230,6 +240,7 @@ func (s *auditStore) recordServerLine(component, line string) {
 		if ok {
 			delete(s.pendingRelays, uuid)
 			s.activeRelays[currentIP], s.activeRelays[pending.ip] = uuid, uuid
+			s.activeRelayStart[uuid] = time.Now().UTC()
 		}
 		s.mu.Unlock()
 		event := auditEvent{Source:"server_observed", Event:"relay_paired",
@@ -249,9 +260,19 @@ func (s *auditStore) recordServerLine(component, line string) {
 		s.mu.Lock()
 		uuid := s.activeRelays[ip]
 		delete(s.activeRelays, ip)
+		var duration int64
+		if started, ok := s.activeRelayStart[uuid]; ok && uuid != "" {
+			duration = int64(time.Since(started).Seconds())
+			if duration < 0 { duration = 0 }
+			delete(s.activeRelayStart, uuid)
+			for endpoint, activeUUID := range s.activeRelays {
+				if activeUUID == uuid { delete(s.activeRelays, endpoint) }
+			}
+		}
 		s.mu.Unlock()
 		_ = s.append(auditEvent{Source:"server_observed", Event:"relay_closed",
-			SourceIP:ip, ConnectionType:"relay", Status:"closed", SessionID:uuid, Correlation:component})
+			SourceIP:ip, ConnectionType:"relay", Status:"closed", SessionID:uuid,
+			DurationSeconds:duration, Correlation:component})
 	}
 }
 

@@ -69,6 +69,7 @@ func TestAuditRelayPairAndPeerCorrelation(t *testing.T) {
 	store.recordServerLine("hbbs", `INFO update_pk DEVICE_B 203.0.113.20:21116 b"peer-b" b"public-b"`)
 	store.recordServerLine("hbbr", `INFO New relay request relay-session-1 from 203.0.113.10:41000`)
 	store.recordServerLine("hbbr", `INFO Relayrequest relay-session-1 from 203.0.113.20:42000 got paired`)
+	store.recordServerLine("hbbr", `INFO Relay of 203.0.113.20:42000 closed`)
 
 	events, err := readAuditEvents(dir, time.Time{})
 	if err != nil { t.Fatal(err) }
@@ -85,6 +86,13 @@ func TestAuditRelayPairAndPeerCorrelation(t *testing.T) {
 	}
 	if paired.ConnectionType != "relay" || paired.Status != "paired" { t.Fatalf("unexpected relay status: %+v", paired) }
 	if paired.Correlation == "" { t.Fatal("IP correlation limitations must be documented in the event") }
+	var closed *auditEvent
+	for i := range events {
+		if events[i].Event == "relay_closed" { closed = &events[i]; break }
+	}
+	if closed == nil || closed.SessionID != "relay-session-1" || closed.Status != "closed" {
+		t.Fatalf("relay close event missing: %+v", events)
+	}
 }
 
 
