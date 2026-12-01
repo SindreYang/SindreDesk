@@ -130,7 +130,7 @@ func udpPortStatus(port int) string {
 }
 
 func serverRunning(dir string) bool {
-	lock, err := os.OpenFile(dir+"/.lock", os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	lock, err := os.OpenFile(dir+"/.lock", os.O_RDWR|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return false
 	}

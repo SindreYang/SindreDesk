@@ -2,6 +2,8 @@ name: Server CI
 on:
   release:
     types: [published]
+  pull_request:
+    types: [labeled]
 permissions:
   contents: read
 concurrency:
@@ -9,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'build-server')
     name: Unit tests, static checks and Linux x64 build
     runs-on: ubuntu-latest
     defaults:
@@ -39,6 +42,7 @@ jobs:
             exit 1
           fi
   integration:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'build-server')
     name: Linux x64 server integration
     needs: test
     runs-on: ubuntu-latest
@@ -65,6 +69,7 @@ jobs:
             dist/SHA256SUMS
           if-no-files-found: error
   publish:
+    if: github.event_name == 'release'
     name: Publish verified server package
     needs: integration
     runs-on: ubuntu-latest

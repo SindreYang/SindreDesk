@@ -27,9 +27,11 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 
 ```bash
 ./SindreDeskServer key
+./SindreDeskServer info
+./SindreDeskServer info --json
 ```
 
-公钥为 32 字节 Base64 字符串，复制给 Host 和 Client；不要分享私钥。升级时保留数据目录，否则重新生成密钥后两端需要重新配置。需要备份时先停止服务，妥善保管整个目录。
+公钥为 32 字节 Base64 字符串。v0.0.13 起，客户端通过 TCP 21120 的只读 Bootstrap API 自动读取公钥和 ID/Relay 端口，用户只需填写服务器 IP 或域名；首次连接会固定服务器公钥，后续公钥变化会拒绝自动更新。该 Bootstrap 接口使用 HTTP，首次获取仍依赖用户确认服务器地址及网络可信性，公网部署建议放在可信网络或受控 HTTPS 反向代理后。不要分享私钥。升级时保留数据目录，否则重新生成密钥后客户端需要重新建立信任。
 
 ### 3.3 网络端口
 
@@ -38,6 +40,7 @@ export SINDREDESK_DATA_DIR="$HOME/sindredesk-data"
 | TCP | 21115 | NAT 类型检测 |
 | TCP / UDP | 21116 | 注册、心跳、连接协商 |
 | TCP | 21117 | 中继 |
+| TCP | 21120 | 客户端自动读取服务器公钥和端口信息（只读 Bootstrap API） |
 
 服务器部署时，局域网使用服务器私有 IPv4；跨网络使用双方可访问的公网 IP 或域名，并配置防火墙、云安全组及必要端口映射。Host/Client 的无服务器局域网直连另使用 TCP 32118，设备发现使用 UDP 32119；只在可信网络的私有配置文件中开放这两个端口。公网部署不要开放 Host 的 32118 端口。上游可能监听额外 WebSocket 端口，本项目不要求对外开放这些端口。
 

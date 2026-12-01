@@ -11,4 +11,4 @@ install -m 0755 "$1" "$root/server/payload/hbbs"
 install -m 0755 "$2" "$root/server/payload/hbbr"
 mkdir -p "$root/dist"
 cd "$root/server"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$root/dist/SindreDeskServer" .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=0.0.13" -o "$root/dist/SindreDeskServer" .
