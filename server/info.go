@@ -221,7 +221,65 @@ func printServerInfo(dir string, asJSON bool) error {
 	return nil
 }
 
-func bootstrapHandler(key string) http.Handler {
+func clientAuditHandler(audit *auditStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+			http.Error(w, "application/json required", http.StatusUnsupportedMediaType)
+			return
+		}
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil { host = r.RemoteAddr }
+		ip := strings.Trim(host, "[]")
+		if !audit.allowClientReport(ip) {
+			http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		var request clientAuditRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&request); err != nil {
+			http.Error(w, "invalid event", http.StatusBadRequest)
+			return
+		}
+		if request.Event != "session-authorized" && request.Event != "session-closed" {
+			http.Error(w, "unsupported event", http.StatusBadRequest)
+			return
+		}
+		validID := func(value string) bool {
+			if len(value) == 0 || len(value) > 128 { return false }
+			for _, char := range value {
+				if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
+					char >= '0' && char <= '9' || char == '_' || char == '-' || char == '.') {
+					return false
+				}
+			}
+			return true
+		}
+		if !validID(request.SourceID) || !validID(request.TargetID) || !validID(request.SessionID) {
+			http.Error(w, "invalid identity fields", http.StatusBadRequest)
+			return
+		}
+		switch request.ConnectionType {
+		case "", "unknown", "lan_direct", "p2p", "relay":
+			if request.ConnectionType == "" { request.ConnectionType = "unknown" }
+		default:
+			http.Error(w, "invalid connection type", http.StatusBadRequest)
+			return
+		}
+		if err := audit.recordClientEvent(request, ip); err != nil {
+			http.Error(w, "failed to record event", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+func bootstrapHandler(key string, audit *auditStore) http.Handler {
 	payload := bootstrapInfo{
 		SchemaVersion: 1, Name: "SindreDeskServer", Version: version,
 		IDServerPort: idServerPort, RelayServerPort: relayPort,
@@ -236,6 +294,7 @@ func bootstrapHandler(key string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("/v1/audit", clientAuditHandler(audit))
 	mux.HandleFunc("/v1/server-info", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -249,12 +308,12 @@ func bootstrapHandler(key string) http.Handler {
 	return mux
 }
 
-func startBootstrapServer(ctx context.Context, key string) (*http.Server, <-chan error, error) {
+func startBootstrapServer(ctx context.Context, key string, audit *auditStore) (*http.Server, <-chan error, error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", fmt.Sprint(bootstrapPort)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("TCP %d bootstrap API 不可用: %w", bootstrapPort, err)
 	}
-	server := &http.Server{Handler: bootstrapHandler(key), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second}
+	server := &http.Server{Handler: bootstrapHandler(key, audit), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second}
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
 	go func() {

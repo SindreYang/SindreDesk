@@ -46,12 +46,27 @@ type relayRequest struct {
 	requested time.Time
 }
 
+type clientAuditRequest struct {
+	Event          string §json:"event"§
+	SourceID       string §json:"source_id"§
+	TargetID       string §json:"target_id"§
+	SessionID      string §json:"session_id"§
+	ConnectionType string §json:"connection_type"§
+}
+
+type clientRateWindow struct {
+	start time.Time
+	count int
+}
+
 type auditStore struct {
 	mu            sync.Mutex
 	path          string
 	pendingRelays map[string]relayRequest
 	activeRelays  map[string]string
 	peerByIP      map[string]string
+	clientRate    map[string]clientRateWindow
+	activeClients map[string]time.Time
 }
 
 func newAuditStore(dir string) *auditStore {
@@ -60,6 +75,8 @@ func newAuditStore(dir string) *auditStore {
 		pendingRelays: make(map[string]relayRequest),
 		activeRelays: make(map[string]string),
 		peerByIP: make(map[string]string),
+		clientRate: make(map[string]clientRateWindow),
+		activeClients: make(map[string]time.Time),
 	}
 }
 
@@ -128,6 +145,48 @@ func readAuditEvents(dir string, since time.Time) ([]auditEvent, error) {
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].Timestamp.Before(events[j].Timestamp) })
 	return events, nil
+}
+
+func (s *auditStore) allowClientReport(ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	window := s.clientRate[ip]
+	if window.start.IsZero() || now.Sub(window.start) >= time.Minute {
+		window = clientRateWindow{start: now}
+	}
+	if window.count >= 30 {
+		return false
+	}
+	window.count++
+	s.clientRate[ip] = window
+	return true
+}
+
+func (s *auditStore) recordClientEvent(request clientAuditRequest, sourceIP string) error {
+	now := time.Now().UTC()
+	key := request.SourceID + "\x00" + request.SessionID
+	status := "connected"
+	var duration int64
+	s.mu.Lock()
+	if request.Event == "session-authorized" {
+		s.activeClients[key] = now
+	} else {
+		status = "disconnected"
+		if started, ok := s.activeClients[key]; ok {
+			duration = int64(now.Sub(started).Seconds())
+			if duration < 0 { duration = 0 }
+			delete(s.activeClients, key)
+		}
+	}
+	s.mu.Unlock()
+	return s.append(auditEvent{
+		Timestamp: now, Source: "client_reported", Event: request.Event,
+		SourceIP: sourceIP, SourceID: request.SourceID, TargetID: request.TargetID,
+		ConnectionType: request.ConnectionType, Status: status,
+		SessionID: request.SessionID, DurationSeconds: duration,
+		Correlation: "reported by an authenticated RustDesk session; device IDs are client supplied and the HTTP audit event is not cryptographically signed",
+	})
 }
 
 var (

@@ -254,7 +254,7 @@ func run() error {
 		return err
 	}
 	running++
-	_, bootstrapErrors, err := startBootstrapServer(ctx, key)
+	_, bootstrapErrors, err := startBootstrapServer(ctx, key, audit)
 	if err != nil {
 		return err
 	}
