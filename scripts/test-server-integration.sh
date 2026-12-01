@@ -61,10 +61,19 @@ assert data["public_key"]
 assert data["fingerprint"].startswith("sha256:")
 assert "private_key" not in data
 PY
+curl --fail --silent --show-error -X POST http://127.0.0.1:21120/v1/audit \
+  -H 'Content-Type: application/json' \
+  -d '{"event":"session-authorized","source_id":"DEVICE_A","target_id":"DEVICE_B","session_id":"integration-1","connection_type":"unknown"}' > /dev/null
+curl --fail --silent --show-error -X POST http://127.0.0.1:21120/v1/audit \
+  -H 'Content-Type: application/json' \
+  -d '{"event":"session-closed","source_id":"DEVICE_A","target_id":"DEVICE_B","session_id":"integration-1","connection_type":"unknown"}' > /dev/null
 "$bin" export --format json > "$tmp/connections.json"
 python3 - "$tmp/connections.json" <<'PY'
 import json, sys
-assert isinstance(json.load(open(sys.argv[1], encoding="utf-8")), list)
+events = json.load(open(sys.argv[1], encoding="utf-8"))
+assert isinstance(events, list)
+assert any(e["event"] == "session-authorized" and e["source_ip"] == "127.0.0.1" for e in events)
+assert any(e["event"] == "session-closed" and e["target_id"] == "DEVICE_B" for e in events)
 PY
 if "$bin" >"$tmp/duplicate.log" 2>&1; then
   echo '重复启动未被拒绝' >&2; exit 1

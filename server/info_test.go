@@ -9,13 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestBootstrapInfo(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
-	handler := bootstrapHandler(key)
+	handler := bootstrapHandler(key, newAuditStore(t.TempDir()))
 	request := httptest.NewRequest(http.MethodGet, "/v1/server-info", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -32,7 +33,7 @@ func TestBootstrapRejectsNonGet(t *testing.T) {
 	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	request := httptest.NewRequest(http.MethodPost, "/v1/server-info", nil)
 	response := httptest.NewRecorder()
-	bootstrapHandler(key).ServeHTTP(response, request)
+	bootstrapHandler(key, newAuditStore(t.TempDir())).ServeHTTP(response, request)
 	if response.Code != http.StatusMethodNotAllowed { t.Fatalf("unexpected status: %d", response.Code) }
 }
 
@@ -86,6 +87,49 @@ func TestAuditRelayPairAndPeerCorrelation(t *testing.T) {
 	if paired.Correlation == "" { t.Fatal("IP correlation limitations must be documented in the event") }
 }
 
+
+func TestClientAuditHandlerRecordsObservedIP(t *testing.T) {
+	dir := t.TempDir()
+	audit := newAuditStore(dir)
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	handler := bootstrapHandler(key, audit)
+	post := func(event string) {
+		body := `{"event":"` + event + `","source_id":"DEVICE_A","target_id":"DEVICE_B","session_id":"12345","connection_type":"unknown"}`
+		request := httptest.NewRequest(http.MethodPost, "/v1/audit", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.RemoteAddr = "203.0.113.77:51000"
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusAccepted { t.Fatalf("unexpected audit status %d: %s", response.Code, response.Body.String()) }
+	}
+	post("session-authorized")
+	time.Sleep(10 * time.Millisecond)
+	post("session-closed")
+	events, err := readAuditEvents(dir, time.Time{})
+	if err != nil { t.Fatal(err) }
+	if len(events) != 2 { t.Fatalf("expected two session events, got %d", len(events)) }
+	if events[0].Source != "client_reported" || events[0].SourceIP != "203.0.113.77" ||
+		events[0].SourceID != "DEVICE_A" || events[0].TargetID != "DEVICE_B" ||
+		events[0].Status != "connected" {
+		t.Fatalf("unexpected session start event: %+v", events[0])
+	}
+	if events[1].Status != "disconnected" || events[1].SessionID != "12345" {
+		t.Fatalf("unexpected session close event: %+v", events[1])
+	}
+	if events[1].Correlation == "" { t.Fatal("client report must be marked as unverified") }
+}
+
+func TestClientAuditRejectsMalformedEvent(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	handler := bootstrapHandler(key, newAuditStore(t.TempDir()))
+	body := `{"event":"unknown","source_id":"A","target_id":"B","session_id":"1"}`
+	request := httptest.NewRequest(http.MethodPost, "/v1/audit", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = "203.0.113.8:1234"
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest { t.Fatalf("unexpected status: %d", response.Code) }
+}
 func TestAuditRotation(t *testing.T) {
 	dir := t.TempDir()
 	store := newAuditStore(dir)

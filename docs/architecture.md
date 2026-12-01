@@ -13,7 +13,7 @@ Client：首页仅显示对方数字连接码、密码、连接按钮和配置�
 
 两端配置：用户只填写服务器 IP/域名；客户端从服务器 TCP 21120 的只读 Bootstrap API 获取公钥和端口，首次确认后固定公钥，自动配置 ID Server 与 Relay Server。缺少有效 Bootstrap 信息或公钥时禁止连接码模式，且不使用公共服务器。局域网模式必须经认证和加密；上游直接 IP 模式不应被视为安全实现。先验证服务器协商的 LAN P2P；离线 LAN 模式强制签名和加密，首次成功登录后固定设备公钥；首次连接不具备预先认证，限可信局域网使用。仍需实机验证及安全审查。
 
-Server：Linux amd64 Go 单文件运行器，内嵌 hbbs/hbbr，从持久目录启动，严格要求服务端密钥校验，同一目录只允许一个实例，任一子进程退出时停止另一进程；不替代上游协议。TCP 21120 提供只读 Bootstrap API；`info` 输出运行环境、端口、数据目录、公钥指纹，`connections` 查看审计，`export --format json` 导出 JSON。审计捕获 hbbs peer 注册及 hbbr Relay 配对日志，设备 ID 通过来源 IP 最近注册记录做尽力关联，共享 NAT 可能有歧义；P2P 成功、精确时长和流量尚未由客户端上报，不能视为完整端到端审计。Bootstrap 目前为 HTTP + 首次信任固定公钥，首次获取依赖可信网络或受控 HTTPS 反向代理。
+Server：Linux amd64 Go 单文件运行器，内嵌 hbbs/hbbr，从持久目录启动，严格要求服务端密钥校验，同一目录只允许一个实例，任一子进程退出时停止另一进程；不替代上游协议。TCP 21120 提供只读 Bootstrap API；`info` 输出运行环境、端口、数据目录、公钥指纹，`connections` 查看审计，`export --format json` 导出 JSON。审计捕获 hbbs peer 注册及 hbbr Relay 配对日志，设备 ID 通过来源 IP 最近注册记录做尽力关联，共享 NAT 可能有歧义；客户端在会话授权和关闭时向 Bootstrap API 上报双方设备 ID，服务器以 HTTP 请求来源 IP 记录公网出口地址并计算客户端报告的会话时长；事件明确标记为 client_reported，HTTP 事件没有独立签名，不能作为不可抵赖审计。当前客户端尚未可靠暴露底层 direct/relay 类型及字节计数，故连接类型为 unknown，流量不填充。Bootstrap 目前为 HTTP + 首次信任固定公钥，首次获取依赖可信网络或受控 HTTPS 反向代理。
 
 ## 平台
 
