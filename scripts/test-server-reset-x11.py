@@ -70,7 +70,7 @@ def screenshot_labels(window_id):
 
 def click_at(window_id, x, y):
     subprocess.run(
-        ["xdotool", "mousemove", "--window", window_id, str(x), str(y), "click", "1"],
+        ["xdotool", "mousemove", "--window", window_id, str(x), str(y), "sleep", "0.15", "click", "1"],
         check=True, timeout=5)
 
 
@@ -141,13 +141,23 @@ def run(root):
 
             window_id = wait_for(desktop_window, "SindreDesk X11 window never appeared")
             subprocess.run(["xwininfo", "-id", window_id], check=True, timeout=5)
-            subprocess.run(["xdotool", "windowfocus", "--sync", window_id], check=True, timeout=5)
+            subprocess.run(["xdotool", "windowactivate", "--sync", window_id], check=True, timeout=5)
             print("SindreDesk X11 window is visible and focused.", flush=True)
             info = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window_id],
                                            text=True, timeout=5)
             width = int(re.search(r"^WIDTH=(\d+)$", info, re.M)[1])
             # 两版 1× 安装包截图的齿轮中心均位于正文右缘左侧 20px、窗口顶部下方 40px。
             right = min(width - 20, (width + 440) // 2)
+            def toolbar_painted():
+                # 原测试只等 X11 窗口映射，Flutter 首帧可能还没把按钮画出来。
+                light_ratio = subprocess.check_output(
+                    ["import", "-window", window_id, "-crop", f"26x26+{right-33}+27",
+                     "-colorspace", "gray", "-threshold", "55%", "-format", "%[fx:mean]", "info:"],
+                    text=True, timeout=5)
+                return 0.55 < float(light_ratio) < 0.99
+
+            wait_for(toolbar_painted, "settings gear was not painted before click")
+            print("Settings gear pixels rendered before mouse input.", flush=True)
             click_at(window_id, right - 20, 40)
             wait_for(lambda: find_unique(window_id, "局域网兼容模式", partial=True),
                      "settings did not visibly open after clicking the gear")

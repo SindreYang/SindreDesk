@@ -469,10 +469,10 @@ jobs:
               apt-get -o Acquire::Retries=3 install -y --no-install-recommends binutils xvfb xauth fontconfig fonts-dejavu-core xdotool x11-utils python3
               bash /checks/check-linux-host.sh /usr/lib/sindredesk-dual
               bash /checks/test-x11-input.sh
-              apt-get -o Acquire::Retries=3 install -y --no-install-recommends dbus dbus-x11 fonts-noto-cjk imagemagick tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+              apt-get -o Acquire::Retries=3 install -y --no-install-recommends dbus dbus-x11 fonts-noto-cjk openbox imagemagick tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
               export SINDREDESK_TEST_DIAGNOSTICS=/ui-diagnostics
               # Start the reset client before the smoke client can leave a native service behind.
-              timeout 150 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" /usr/bin/python3 /checks/test-server-reset-x11.py
+              timeout 150 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" bash /checks/run-reset-x11-session.sh
               bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
               dpkg-query -W sindredesk
             '
