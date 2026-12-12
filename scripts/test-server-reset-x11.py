@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""通过 Linux 无障碍树点击已安装客户端，检查隔离配置的实际落盘。"""
+"""通过 Linux 窗口截图及真实输入验收已安装客户端的配置落盘。"""
 
+import csv
+import io
 import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 import time
-
-import pyatspi
-from gi.repository import Gio, GLib
 
 
 SERVER_OPTIONS = {
@@ -23,63 +22,89 @@ SERVER_OPTIONS = {
 OTHER_OPTIONS = {"sindre-lan-compat": "N"}
 
 
-def descendants(node):
-    """遍历包含当前弹窗的无障碍节点。"""
-    yield node
-    for child in node:
-        if child is not None:
-            yield from descendants(child)
-
-
 def wait_for(fn, reason):
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        try:
-            result = fn()
-        except GLib.Error:
-            # Flutter 可能在两次读取间更新无障碍树。
-            time.sleep(0.1)
-            continue
+        result = fn()
         if result is not None and result is not False:
             return result
-        time.sleep(0.1)
+        time.sleep(0.2)
     raise AssertionError(reason)
 
 
-def visible(node):
-    state = node.getState()
-    return state.contains(pyatspi.STATE_SHOWING) and state.contains(pyatspi.STATE_VISIBLE)
+def label_key(text):
+    return re.sub(r"\W+", "", text)
 
 
-def action_nodes(label, role=None):
-    """只返回有可见区域的已渲染控件。"""
-    for node in descendants(pyatspi.Registry.getDesktop(0)):
-        if (node.name or "").strip().split("\n")[0] != label or (role is not None and node.getRole() != role) or not visible(node):
+def screenshot_labels(window_id):
+    """通过截图识别真实渲染的标签；不保存或上传完整窗口。"""
+    frame = subprocess.check_output(
+        ["import", "-window", window_id, "-resize", "300%", "png:-"], timeout=8)
+    tsv = subprocess.check_output(
+        ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--psm", "11", "tsv"],
+        input=frame, stderr=subprocess.DEVNULL, timeout=10).decode()
+    lines = {}
+    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+        text = label_key(row.get("text") or "")
+        if row["level"] != "5" or not text:
             continue
-        try:
-            bounds = node.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-        except NotImplementedError:
-            continue
-        if bounds.width > 0 and bounds.height > 0:
-            yield node, bounds
+        key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
+        x, y, w, h = (int(row[k]) for k in ("left", "top", "width", "height"))
+        lines.setdefault(key, []).append((text, x, y, x + w, y + h))
+    labels = []
+    for words in lines.values():
+        words.sort(key=lambda w: w[1])
+        # OCR 可以把同一中文按钮拆成多个词；不要将相隔很远的按钮连成一个。
+        groups = []
+        for word in words:
+            if not groups or word[1] - groups[-1][-1][3] > 36:
+                groups.append([])
+            groups[-1].append(word)
+        for group in groups:
+            name = "".join(w[0] for w in group)
+            x = (group[0][1] + group[-1][3]) // 6
+            y = (min(w[2] for w in group) + max(w[4] for w in group)) // 6
+            labels.append((name, x, y))
+    return labels
 
 
-def click(label):
-    def last_visible_button():
-        # Flutter/GTK 在不同版本上可能把有动作的控件标为 panel。
-        matches = list(action_nodes(label, pyatspi.ROLE_PUSH_BUTTON)) or list(action_nodes(label))
-        return matches[-1] if matches else None
-
-    _, box = wait_for(last_visible_button, f"missing button: {label}")
+def click_at(window_id, x, y):
     subprocess.run(
-        ["xdotool", "mousemove", str(box.x + box.width // 2), str(box.y + box.height // 2), "click", "1"],
-        check=True,
-    )
+        ["xdotool", "mousemove", "--window", window_id, str(x), str(y), "click", "1"],
+        check=True, timeout=5)
 
 
-def text_visible(text):
-    return any(text in (node.name or "") and visible(node)
-               for node in descendants(pyatspi.Registry.getDesktop(0)))
+def matching(labels, label, *, partial=False):
+    key = label_key(label)
+    return [item for item in labels if (key in item[0] if partial else key == item[0])]
+
+
+def find_unique(window_id, label, *, partial=False):
+    hits = matching(screenshot_labels(window_id), label, partial=partial)
+    return hits[0] if len(hits) == 1 else None
+
+
+def click_label(window_id, label, *, partial=False):
+    _, x, y = wait_for(lambda: find_unique(window_id, label, partial=partial),
+                       f"expected one visible label: {label}")
+    click_at(window_id, x, y)
+
+
+def confirm_action(window_id, label):
+    def buttons():
+        labels = screenshot_labels(window_id)
+        title = matching(labels, "重置服务器配置", partial=True)
+        if len(title) != 1:
+            return None
+        cancel = matching(labels, "取消")
+        reset = matching(labels, "重置")
+        pairs = [(c, r) for c in cancel for r in reset
+                 if title[0][2] < c[2] and abs(c[2] - r[2]) <= 4 and 12 < r[1] - c[1] < 115]
+        return pairs[0] if len(pairs) == 1 else None
+
+    cancel, reset = wait_for(buttons, "reset confirmation buttons were not visually identifiable")
+    _, x, y = cancel if label == "取消" else reset
+    click_at(window_id, x, y)
 
 
 def disk_options(path):
@@ -99,14 +124,7 @@ def run(root):
     home.mkdir()
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(root / "config"),
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
-               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", GTK_MODULES="atk-bridge")
-    env.pop("NO_AT_BRIDGE", None)
-    # Minimal Xvfb sessions do not start a desktop accessibility client.
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
-                  GLib.Variant("(ssv)", ("org.a11y.Status", "ScreenReaderEnabled", GLib.Variant("b", True))),
-                  None, Gio.DBusCallFlags.NONE, 5000, None)
-    pyatspi.Registry.getDesktop(0)
+               GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", GDK_SCALE="1", GDK_DPI_SCALE="1")
     log_path = root / "app.log"
     with log_path.open("wb") as log:
         app = subprocess.Popen(["/usr/bin/sindredesk-dual"], env=env, stdout=log, stderr=log)
@@ -124,33 +142,38 @@ def run(root):
             window_id = wait_for(desktop_window, "SindreDesk X11 window never appeared")
             subprocess.run(["xwininfo", "-id", window_id], check=True, timeout=5)
             subprocess.run(["xdotool", "windowfocus", "--sync", window_id], check=True, timeout=5)
-            print("SindreDesk X11 window is visible and focused; checking accessibility separately.", flush=True)
-            click("设置")
-            wait_for(lambda: text_visible("首次连接会保存服务器身份"), "settings modal never opened")
-            click("重置")
-            wait_for(lambda: text_visible("重置服务器配置？"), "reset dialog never opened")
-            click("取消")
-            wait_for(lambda: not text_visible("重置服务器配置？"), "reset dialog did not close")
+            print("SindreDesk X11 window is visible and focused.", flush=True)
+            info = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window_id],
+                                           text=True, timeout=5)
+            width = int(re.search(r"^WIDTH=(\d+)$", info, re.M)[1])
+            # 两版 1× 安装包截图的齿轮中心均位于正文右缘左侧 20px、窗口顶部下方 40px。
+            right = min(width - 20, (width + 440) // 2)
+            click_at(window_id, right - 20, 40)
+            wait_for(lambda: find_unique(window_id, "局域网兼容模式", partial=True),
+                     "settings did not visibly open after clicking the gear")
+            print("Settings dialog is visible after clicking the gear.", flush=True)
+            click_label(window_id, "重置")
+            confirm_action(window_id, "取消")
+            wait_for(lambda: not matching(screenshot_labels(window_id), "重置服务器配置", partial=True)
+                     and find_unique(window_id, "局域网兼容模式", partial=True),
+                     "cancel did not return to server settings")
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "cancel changed settings"
             print("PASS cancel retains all six server values and unrelated preference", flush=True)
 
-            # 通过真实输入框的键盘事件清空地址，不直接写配置。
-            find_entry = lambda: next(action_nodes("服务器 IP / 域名", pyatspi.ROLE_TEXT), None) or next(
-                action_nodes("服务器 IP / 域名", pyatspi.ROLE_ENTRY), None)
-            _, entry = wait_for(find_entry, "server address entry not accessible")
-            subprocess.run(["xdotool", "mousemove", str(entry.x + 10), str(entry.y + entry.height // 2),
-                            "click", "1", "key", "ctrl+a", "BackSpace"], check=True)
-            click("保存")
-            wait_for(lambda: text_visible("清除原配置请点击"), "blank ordinary save did not show its warning")
+            click_label(window_id, "127.0.0.1")
+            subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True, timeout=5)
+            click_label(window_id, "保存")
+            wait_for(lambda: find_unique(window_id, "清除原配置", partial=True),
+                     "blank ordinary save did not show its warning")
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "blank save changed settings"
             print("PASS blank save keeps existing server configuration", flush=True)
 
-            click("重置")
-            wait_for(lambda: text_visible("重置服务器配置？"), "second reset dialog never opened")
-            click("重置")
+            click_label(window_id, "重置")
+            confirm_action(window_id, "重置")
             wait_for(lambda: all(not disk_options(config).get(k) for k in SERVER_OPTIONS),
                      "confirmed reset did not clear all six persisted options")
-            wait_for(lambda: not text_visible("首次连接会保存服务器身份"), "settings stayed open after reset")
+            wait_for(lambda: not matching(screenshot_labels(window_id), "局域网兼容模式", partial=True),
+                     "settings stayed open after reset")
             assert all(disk_options(config).get(k) == v for k, v in OTHER_OPTIONS.items()), "reset altered unrelated settings"
             print("PASS confirmed reset clears only server configuration", flush=True)
         except Exception:
@@ -173,12 +196,6 @@ def run(root):
             print("Desktop client startup output:", flush=True)
             print(log_path.read_text(errors="replace")[-6000:], flush=True)
             subprocess.run(["xwininfo", "-root", "-tree"], check=False, timeout=5)
-            desktop = pyatspi.Registry.getDesktop(0)
-            print(f"Accessibility desktop application count: {desktop.childCount}", flush=True)
-            print("Named accessibility nodes (including hidden):", flush=True)
-            for node in descendants(desktop):
-                if node.name:
-                    print(node.getRoleName(), repr(node.name), f"visible={visible(node)}", flush=True)
             raise
         finally:
             if app.poll() is None:
