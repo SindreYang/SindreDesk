@@ -252,6 +252,12 @@ jobs:
           if [[ "${{ matrix.role }}" == host ]]; then app="SindreDeskHost"; else app="SindreDeskDual"; fi
           test -s "flutter/build/windows/x64/runner/Release/$app.exe"
           test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
+      - name: Verify native Windows main window constraints
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $app = if ('${{ matrix.role }}' -eq 'host') { 'SindreDeskHost' } else { 'SindreDeskDual' }
+          & "$env:GITHUB_WORKSPACE/scripts/test-windows-window.ps1" -Executable "flutter/build/windows/x64/runner/Release/$app.exe"
       - name: Build Windows EXE installer
         if: matrix.platform == 'windows'
         shell: pwsh
