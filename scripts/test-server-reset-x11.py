@@ -9,7 +9,7 @@ import tempfile
 import time
 
 import pyatspi
-from gi.repository import GLib
+from gi.repository import Gio, GLib
 
 
 SERVER_OPTIONS = {
@@ -101,6 +101,12 @@ def run(root):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", GTK_MODULES="atk-bridge")
     env.pop("NO_AT_BRIDGE", None)
+    # Minimal Xvfb sessions do not start a desktop accessibility client.
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Set",
+                  GLib.Variant("(ssv)", ("org.a11y.Status", "ScreenReaderEnabled", GLib.Variant("b", True))),
+                  None, Gio.DBusCallFlags.NONE, 5000, None)
+    pyatspi.Registry.getDesktop(0)
     log_path = root / "app.log"
     with log_path.open("wb") as log:
         app = subprocess.Popen(["/usr/bin/sindredesk-dual"], env=env, stdout=log, stderr=log)
@@ -116,7 +122,8 @@ def run(root):
 
             window_id = wait_for(desktop_window, "SindreDesk X11 window never appeared")
             subprocess.run(["xwininfo", "-id", window_id], check=True, timeout=5)
-            print("SindreDesk X11 window is visible; checking accessibility separately.", flush=True)
+            subprocess.run(["xdotool", "windowfocus", "--sync", window_id], check=True, timeout=5)
+            print("SindreDesk X11 window is visible and focused; checking accessibility separately.", flush=True)
             click("设置")
             wait_for(lambda: text_visible("首次连接会保存服务器身份"), "settings modal never opened")
             click("重置")
@@ -150,10 +157,12 @@ def run(root):
             print("Desktop client startup output:", flush=True)
             print(log_path.read_text(errors="replace")[-6000:], flush=True)
             subprocess.run(["xwininfo", "-root", "-tree"], check=False, timeout=5)
-            print("Visible accessibility nodes:", flush=True)
-            for node in descendants(pyatspi.Registry.getDesktop(0)):
-                if node.name and visible(node):
-                    print(node.getRoleName(), repr(node.name), flush=True)
+            desktop = pyatspi.Registry.getDesktop(0)
+            print(f"Accessibility desktop application count: {desktop.childCount}", flush=True)
+            print("Named accessibility nodes (including hidden):", flush=True)
+            for node in descendants(desktop):
+                if node.name:
+                    print(node.getRoleName(), repr(node.name), f"visible={visible(node)}", flush=True)
             raise
         finally:
             if app.poll() is None:
