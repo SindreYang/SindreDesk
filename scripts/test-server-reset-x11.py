@@ -97,6 +97,30 @@ def click_label(window_id, label, *, partial=False):
     click_at(window_id, x, y)
 
 
+def locate_server_field(labels):
+    # 必须使用固定的表单文字；测试中会把地址内容清空。
+    field = matching(labels, "服务器IP域名")
+    if len(field) == 1:
+        _, x, y = field[0]
+        # 点同一 TextField 的文字区域，避开右侧独立的重置按钮。
+        return x, y + 13
+    intro = matching(labels, "其他连接配置自动完成", partial=True)
+    note = matching(labels, "首次连接会保存服务器身份", partial=True)
+    if len(intro) == len(note) == 1:
+        _, x, top = intro[0]
+        _, _, bottom = note[0]
+        if 32 <= bottom - top <= 110:
+            # 输入框位于说明和首次连接提示之间，两者都是真实识别的锚点。
+            return min(x, 195), (top + bottom) // 2
+    return None
+
+
+def focus_server_field(window_id):
+    x, y = wait_for(lambda: locate_server_field(screenshot_labels(window_id)),
+                    "visible server field anchors were not recognized")
+    click_at(window_id, x, y)
+
+
 def open_reset_confirmation(window_id):
     """输入框的下一处键盘焦点是其右侧重置按钮。"""
     reset = find_unique(window_id, "重置")
@@ -104,7 +128,7 @@ def open_reset_confirmation(window_id):
         _, x, y = reset
         click_at(window_id, x, y)
     else:
-        click_label(window_id, "127.0.0.1")
+        focus_server_field(window_id)
         subprocess.run(["xdotool", "key", "Tab", "sleep", "0.2", "space"],
                        check=True, timeout=5)
     wait_for(lambda: find_unique(window_id, "重置服务器配置", partial=True),
@@ -207,7 +231,7 @@ def run(root):
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "cancel changed settings"
             print("PASS cancel retains all six server values and unrelated preference", flush=True)
 
-            click_label(window_id, "127.0.0.1")
+            focus_server_field(window_id)
             subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True, timeout=5)
             click_label(window_id, "保存")
             wait_for(lambda: find_unique(window_id, "清除原配置", partial=True),
