@@ -36,10 +36,17 @@ def label_key(text):
     return re.sub(r"\W+", "", text)
 
 
+def capture_window(window_id, *convert_args):
+    """只用 import 取帧；图像运算交给 convert。"""
+    frame = subprocess.check_output(
+        ["import", "-window", window_id, "png:-"], timeout=8)
+    return subprocess.check_output(
+        ["convert", "png:-", *convert_args], input=frame, timeout=8)
+
+
 def screenshot_labels(window_id):
     """通过截图识别真实渲染的标签；不保存或上传完整窗口。"""
-    frame = subprocess.check_output(
-        ["import", "-window", window_id, "-resize", "300%", "png:-"], timeout=8)
+    frame = capture_window(window_id, "-resize", "300%", "png:-")
     tsv = subprocess.check_output(
         ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--psm", "11", "tsv"],
         input=frame, stderr=subprocess.DEVNULL, timeout=10).decode()
@@ -150,10 +157,9 @@ def run(root):
             right = min(width - 20, (width + 440) // 2)
             def toolbar_painted():
                 # 原测试只等 X11 窗口映射，Flutter 首帧可能还没把按钮画出来。
-                light_ratio = subprocess.check_output(
-                    ["import", "-window", window_id, "-crop", f"26x26+{right-33}+27",
-                     "-colorspace", "gray", "-threshold", "55%", "-format", "%[fx:mean]", "info:"],
-                    text=True, timeout=5)
+                light_ratio = capture_window(
+                    window_id, "-crop", f"26x26+{right-33}+27", "+repage",
+                    "-colorspace", "gray", "-threshold", "55%", "-format", "%[fx:mean]", "info:")
                 return 0.55 < float(light_ratio) < 0.99
 
             wait_for(toolbar_painted, "settings gear was not painted before click")
@@ -198,8 +204,8 @@ def run(root):
                     right = min(width - 20, (width + 440) // 2)
                     crop = f"128x76+{max(0, right - 128)}+0"
                     print(f"Capturing centered content toolbar crop {crop} in {width}px window", flush=True)
-                    subprocess.run(["import", "-window", window_id, "-crop", crop, "+repage",
-                                    str(Path(diagnostics) / "settings-toolbar.png")], check=True, timeout=5)
+                    pixels = capture_window(window_id, "-crop", crop, "+repage", "png:-")
+                    (Path(diagnostics) / "settings-toolbar.png").write_bytes(pixels)
                 except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
                     print(f"Could not capture toolbar: {exc}", flush=True)
             print(f"Desktop client exit status: {app.poll()}", flush=True)
