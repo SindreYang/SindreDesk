@@ -24,3 +24,44 @@ assert any("MotionNotify event," in b and "state 0x100" in b for b in blocks), "
 print("X11 left/right press, release and drag passed")
 PY
 '
+
+# 在安装包的真实双角色客户端上核对主窗口尺寸和 X11 原生尺寸约束。
+xvfb-run -a -s '-screen 0 1280x800x24' bash -s <<'WINDOW_TEST'
+set -euo pipefail
+scratch="$(mktemp -d)"
+pid=
+cleanup() {
+  if [[ -n "$pid" ]]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+export GDK_BACKEND=x11 GDK_SCALE=1 GDK_DPI_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 LC_ALL=C.UTF-8
+timeout --signal=TERM --kill-after=2s 45s sindredesk-dual >"$scratch/client.log" 2>&1 &
+pid=$!
+
+for ((i=0; i<40; i++)); do
+  kill -0 "$pid" 2>/dev/null || break
+  windows="$(xdotool search --onlyvisible --name '^SindreDesk$' 2>/dev/null || true)"
+  if [[ -n "$windows" ]]; then
+    window="${windows%%$'\n'*}"
+    geometry="$(xdotool getwindowgeometry "$window" 2>/dev/null || true)"
+    hints="$(xprop -id "$window" WM_NORMAL_HINTS 2>/dev/null || true)"
+    if grep -Eq 'Geometry: 420x480([[:space:]]|$)' <<<"$geometry" &&
+       grep -Eq 'minimum size: 420 by 480([[:space:]]|$)' <<<"$hints" &&
+       grep -Eq 'maximum size: 420 by 480([[:space:]]|$)' <<<"$hints"; then
+      printf '%s\n%s\n' "$geometry" "$hints"
+      echo 'SindreDesk main window and X11 size constraints: fixed 420x480 (1x).'
+      exit 0
+    fi
+  fi
+  sleep 0.5
+done
+printf '%s\n%s\n' "${geometry:-No main-window geometry}" "${hints:-No X11 sizing hints}" >&2
+cat "$scratch/client.log" >&2
+exit 1
+WINDOW_TEST
