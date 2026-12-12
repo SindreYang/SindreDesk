@@ -476,12 +476,14 @@ jobs:
               bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
               dpkg-query -W sindredesk
             '
-      - name: Upload cropped reset toolbar on failure
+      - name: Upload cropped reset diagnostics on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: sindredesk-reset-toolbar-ubuntu-${{ matrix.ubuntu }}
-          path: ${{ runner.temp }}/sindredesk-ui/settings-toolbar.png
+          path: |
+            ${{ runner.temp }}/sindredesk-ui/settings-toolbar.png
+            ${{ runner.temp }}/sindredesk-ui/settings-form.png
           if-no-files-found: ignore
           retention-days: 3
   build_other:

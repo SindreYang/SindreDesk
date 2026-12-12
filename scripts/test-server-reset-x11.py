@@ -261,6 +261,11 @@ def run(root):
                     print(f"Capturing centered content toolbar crop {crop} in {width}px window", flush=True)
                     pixels = capture_window(window_id, "-crop", crop, "+repage", "png:-")
                     (Path(diagnostics) / "settings-toolbar.png").write_bytes(pixels)
+                    # 仅在已识别设置弹窗时保留局部合成表单；完整窗口只留在内存。
+                    if find_unique(window_id, "局域网兼容模式", partial=True) and width == 420:
+                        form = capture_window(window_id, "-crop", "330x270+45+85",
+                                              "+repage", "png:-")
+                        (Path(diagnostics) / "settings-form.png").write_bytes(form)
                 except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
                     print(f"Could not capture toolbar: {exc}", flush=True)
             print(f"Desktop client exit status: {app.poll()}", flush=True)
