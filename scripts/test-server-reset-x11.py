@@ -110,6 +110,7 @@ def run(root):
     log_path = root / "app.log"
     with log_path.open("wb") as log:
         app = subprocess.Popen(["/usr/bin/sindredesk-dual"], env=env, stdout=log, stderr=log)
+        window_id = None
         try:
             def desktop_window():
                 if app.poll() is not None:
@@ -153,6 +154,15 @@ def run(root):
             assert all(disk_options(config).get(k) == v for k, v in OTHER_OPTIONS.items()), "reset altered unrelated settings"
             print("PASS confirmed reset clears only server configuration", flush=True)
         except Exception:
+            # 只截右上角工具栏，不保存可能含设备标识的完整窗口。
+            diagnostics = os.environ.get("SINDREDESK_TEST_DIAGNOSTICS")
+            if window_id and diagnostics:
+                try:
+                    subprocess.run(["import", "-window", window_id, "-gravity", "NorthEast",
+                                    "-crop", "128x76+0+0", "+repage",
+                                    str(Path(diagnostics) / "settings-toolbar.png")], check=True, timeout=5)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    print(f"Could not capture toolbar: {exc}", flush=True)
             print(f"Desktop client exit status: {app.poll()}", flush=True)
             print("Desktop client startup output:", flush=True)
             print(log_path.read_text(errors="replace")[-6000:], flush=True)
