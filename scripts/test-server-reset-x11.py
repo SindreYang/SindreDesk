@@ -101,9 +101,22 @@ def run(root):
                XDG_CACHE_HOME=str(root / "cache"), XDG_DATA_HOME=str(root / "data"),
                GDK_BACKEND="x11", LIBGL_ALWAYS_SOFTWARE="1", GTK_MODULES="atk-bridge")
     env.pop("NO_AT_BRIDGE", None)
-    with (root / "app.log").open("wb") as log:
+    log_path = root / "app.log"
+    with log_path.open("wb") as log:
         app = subprocess.Popen(["/usr/bin/sindredesk-dual"], env=env, stdout=log, stderr=log)
         try:
+            def desktop_window():
+                if app.poll() is not None:
+                    raise RuntimeError(f"desktop client exited before the first window: {app.returncode}")
+                r = subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", "^SindreDesk$"],
+                    capture_output=True, text=True, timeout=3,
+                )
+                return r.stdout.splitlines()[0] if r.returncode == 0 and r.stdout.strip() else None
+
+            window_id = wait_for(desktop_window, "SindreDesk X11 window never appeared")
+            subprocess.run(["xwininfo", "-id", window_id], check=True, timeout=5)
+            print("SindreDesk X11 window is visible; checking accessibility separately.", flush=True)
             click("设置")
             wait_for(lambda: text_visible("首次连接会保存服务器身份"), "settings modal never opened")
             click("重置")
@@ -133,6 +146,10 @@ def run(root):
             assert all(disk_options(config).get(k) == v for k, v in OTHER_OPTIONS.items()), "reset altered unrelated settings"
             print("PASS confirmed reset clears only server configuration", flush=True)
         except Exception:
+            print(f"Desktop client exit status: {app.poll()}", flush=True)
+            print("Desktop client startup output:", flush=True)
+            print(log_path.read_text(errors="replace")[-6000:], flush=True)
+            subprocess.run(["xwininfo", "-root", "-tree"], check=False, timeout=5)
             print("Visible accessibility nodes:", flush=True)
             for node in descendants(pyatspi.Registry.getDesktop(0)):
                 if node.name and visible(node):
