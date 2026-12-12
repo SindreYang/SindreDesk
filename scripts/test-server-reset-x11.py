@@ -265,6 +265,13 @@ def run(root):
                     print(f"Capturing centered content toolbar crop {crop} in {width}px window", flush=True)
                     pixels = capture_window(window_id, "-crop", crop, "+repage", "png:-")
                     (Path(diagnostics) / "settings-toolbar.png").write_bytes(pixels)
+                    # 两层弹窗会将主页角落二次变暗。只截独立测试确认框的中央区域。
+                    edge = float(capture_window(window_id, "-crop", "6x8+393+12",
+                                 "+repage", "-colorspace", "gray", "-format", "%[fx:mean]", "info:"))
+                    if width == 420 and edge < 0.27:
+                        popup = capture_window(window_id, "-crop", "330x308+45+86",
+                                               "+repage", "png:-")
+                        (Path(diagnostics) / "reset-confirmation.png").write_bytes(popup)
                     # 仅在已识别设置弹窗时保留局部合成表单；完整窗口只留在内存。
                     if find_unique(window_id, "局域网兼容模式", partial=True) and width == 420:
                         form = capture_window(window_id, "-crop", "330x270+45+85",

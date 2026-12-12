@@ -484,6 +484,7 @@ jobs:
           path: |
             ${{ runner.temp }}/sindredesk-ui/settings-toolbar.png
             ${{ runner.temp }}/sindredesk-ui/settings-form.png
+            ${{ runner.temp }}/sindredesk-ui/reset-confirmation.png
           if-no-files-found: ignore
           retention-days: 3
   build_other:
