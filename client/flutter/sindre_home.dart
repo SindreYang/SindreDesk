@@ -814,7 +814,11 @@ class _ServerSettingsState extends State<_ServerSettings> {
   Future<void> _save({bool reset = false}) async {
     if (_busy) return;
     final server = reset ? '' : _server.text.trim();
-    if (server.isNotEmpty && !validServer(server)) {
+    if (!reset && server.isEmpty) {
+      setState(() => _error = '请输入服务器 IP 或域名；清除原配置请点击「重置」。');
+      return;
+    }
+    if (!reset && !validServer(server)) {
       setState(() => _error = '请输入有效的服务器 IPv4、IPv6 或域名');
       return;
     }
@@ -846,7 +850,7 @@ class _ServerSettingsState extends State<_ServerSettings> {
     }
 
     try {
-      if (server.isEmpty) {
+      if (reset) {
         configTouched = true;
         await bind.mainSetOption(key: 'key', value: '');
         await bind.mainSetOption(key: 'custom-rendezvous-server', value: '');

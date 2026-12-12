@@ -511,7 +511,7 @@ android:name=".PermissionRequestTransparentActivity"'''
         reset = dialog.split("Future<void> _resetServer()", 1)[1].split("Future<void> _save", 1)[0]
         self.assertIn("if (confirmed == true && mounted) await _save(reset: true);", reset)
         self.assertIn("onPressed: _busy ? null : _resetServer", dialog)
-        clear = dialog.split("if (server.isEmpty) {", 1)[1].split("final bootstrap", 1)[0]
+        clear = dialog.split("if (reset) {", 1)[1].split("final bootstrap", 1)[0]
         keys = ("key", "custom-rendezvous-server", "relay-server", "api-server",
                 "sindre-server-address", "sindre-server-fingerprint")
         self.assertEqual(clear.count("mainSetOption"), len(keys))
@@ -520,6 +520,17 @@ android:name=".PermissionRequestTransparentActivity"'''
             self.assertIn(f"mainGetOptionSync(key: '{key}').isNotEmpty", clear)
         self.assertIn("await restore();", dialog)
         self.assertIn("if (!sameServer || oldKey.isEmpty)", dialog)
+
+    def test_server_blank_save_cannot_reset_settings(self):
+        ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
+        dialog = ui.split("class _ServerSettingsState", 1)[1].split("class _FixedPasswordPanel", 1)[0]
+        save = dialog.split("Future<void> _save({bool reset = false}) async {", 1)[1]
+        empty_guard = save.split("if (!reset && server.isEmpty) {", 1)[1].split("}", 1)[0]
+        self.assertIn("return;", empty_guard)
+        self.assertIn("清除原配置请点击「重置」", empty_guard)
+        self.assertLess(save.index("if (!reset && server.isEmpty)"), save.index("if (reset)"))
+        self.assertEqual(dialog.count("_save(reset: true)"), 1)
+        self.assertIn("onPressed: _busy ? null : _save", dialog)
 
     def test_workflow_release_only(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
