@@ -97,6 +97,21 @@ def click_label(window_id, label, *, partial=False):
     click_at(window_id, x, y)
 
 
+def open_reset_confirmation(window_id):
+    """输入框的下一处键盘焦点是其右侧重置按钮。"""
+    reset = find_unique(window_id, "重置")
+    if reset:
+        _, x, y = reset
+        click_at(window_id, x, y)
+    else:
+        click_label(window_id, "127.0.0.1")
+        subprocess.run(["xdotool", "key", "Tab", "sleep", "0.2", "space"],
+                       check=True, timeout=5)
+    wait_for(lambda: find_unique(window_id, "重置服务器配置", partial=True),
+             "reset confirmation did not open from the server field")
+    print("Reset confirmation is visible.", flush=True)
+
+
 def confirm_action(window_id, label):
     def buttons():
         labels = screenshot_labels(window_id)
@@ -184,7 +199,7 @@ def run(root):
             wait_for(lambda: find_unique(window_id, "局域网兼容模式", partial=True),
                      "settings did not visibly open after clicking the gear")
             print("Settings dialog is visible after clicking the gear.", flush=True)
-            click_label(window_id, "重置")
+            open_reset_confirmation(window_id)
             confirm_action(window_id, "取消")
             wait_for(lambda: not matching(screenshot_labels(window_id), "重置服务器配置", partial=True)
                      and find_unique(window_id, "局域网兼容模式", partial=True),
@@ -200,7 +215,7 @@ def run(root):
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "blank save changed settings"
             print("PASS blank save keeps existing server configuration", flush=True)
 
-            click_label(window_id, "重置")
+            open_reset_confirmation(window_id)
             confirm_action(window_id, "重置")
             wait_for(lambda: all(not disk_options(config).get(k) for k in SERVER_OPTIONS),
                      "confirmed reset did not clear all six persisted options")
