@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -308,7 +307,7 @@ func bootstrapHandler(key string, audit *auditStore) http.Handler {
 	return mux
 }
 
-func startBootstrapServer(ctx context.Context, key string, audit *auditStore) (*http.Server, <-chan error, error) {
+func startBootstrapServer(key string, audit *auditStore) (*http.Server, <-chan error, error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", fmt.Sprint(bootstrapPort)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("TCP %d bootstrap API 不可用: %w", bootstrapPort, err)
@@ -316,11 +315,5 @@ func startBootstrapServer(ctx context.Context, key string, audit *auditStore) (*
 	server := &http.Server{Handler: bootstrapHandler(key, audit), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 15 * time.Second}
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
-	}()
 	return server, result, nil
 }

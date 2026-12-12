@@ -29,8 +29,9 @@ stop() {
   kill -TERM "$pid"
   wait "$pid"
   pid=""
-  if ss -H -ltn | grep -E ':(21115|21116|21117|21120)[[:space:]]'; then
-    echo '端口未释放' >&2; return 1
+  if ss -H -ltn | grep -E ':(21115|21116|21117|21120)[[:space:]]' ||
+    ss -H -lun | grep -E ':21116[[:space:]]'; then
+    echo 'TCP/UDP 端口未释放' >&2; return 1
   fi
 }
 start

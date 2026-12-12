@@ -13,6 +13,8 @@ Restart=on-failure
 RestartSec=3
 TimeoutStopSec=15
 KillSignal=SIGTERM
+# 先通知主进程，由它按顺序关闭子进程与监听端口。
+KillMode=mixed
 UMask=0077
 LimitNOFILE=65535
 NoNewPrivileges=true

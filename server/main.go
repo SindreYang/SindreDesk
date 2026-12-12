@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -71,6 +70,21 @@ func extract(dir, name string) (string, error) {
 type childResult struct {
 	name string
 	err  error
+}
+
+// 停机与子进程退出可能同时就绪，不把计划内停机当作故障。
+func childExitError(ctx context.Context, result childResult, beforeReady bool) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	action := "意外退出"
+	if beforeReady {
+		action = "就绪前退出"
+	}
+	if result.err != nil {
+		return fmt.Errorf("%s %s: %w", result.name, action, result.err)
+	}
+	return fmt.Errorf("%s %s", result.name, action)
 }
 
 func start(ctx context.Context, path, dir string, results chan<- childResult, audit *auditStore, args ...string) error {
@@ -242,7 +256,7 @@ func run() error {
 			return nil
 		case result := <-results:
 			running--
-			return fmt.Errorf("%s 提前退出: %v", result.name, result.err)
+			return childExitError(ctx, result, true)
 		case <-timeout.C:
 			return errors.New("等待服务端公钥超时")
 		case <-tick.C:
@@ -254,10 +268,19 @@ func run() error {
 		return err
 	}
 	running++
-	_, bootstrapErrors, err := startBootstrapServer(ctx, key, audit)
+	bootstrap, bootstrapErrors, err := startBootstrapServer(key, audit)
 	if err != nil {
 		return err
 	}
+
+	defer func() {
+		cancel()
+		shutdownCtx, stopShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stopShutdown()
+		if err := bootstrap.Shutdown(shutdownCtx); err != nil {
+			_ = bootstrap.Close()
+		}
+	}()
 
 	readyDeadline := time.NewTimer(20 * time.Second)
 	defer readyDeadline.Stop()
@@ -267,9 +290,9 @@ func run() error {
 			return nil
 		case result := <-results:
 			running--
-			return fmt.Errorf("%s 提前退出: %v", result.name, result.err)
-		case <-bootstrapErrors:
-			return errors.New("Bootstrap API 提前退出")
+			return childExitError(ctx, result, true)
+		case err := <-bootstrapErrors:
+			return childExitError(ctx, childResult{"Bootstrap API", err}, true)
 		case <-readyDeadline.C:
 			return errors.New("等待 TCP 21115–21117、21120 就绪超时")
 		case <-tick.C:
@@ -283,13 +306,10 @@ func run() error {
 	case <-ctx.Done():
 		return nil
 	case err := <-bootstrapErrors:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("Bootstrap API 退出: %w", err)
-		}
-		return nil
+		return childExitError(ctx, childResult{"Bootstrap API", err}, false)
 	case result := <-results:
 		running--
-		return fmt.Errorf("%s 退出: %v", result.name, result.err)
+		return childExitError(ctx, result, false)
 	}
 }
 
