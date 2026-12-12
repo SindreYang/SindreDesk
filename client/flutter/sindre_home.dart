@@ -795,9 +795,25 @@ class _ServerSettingsState extends State<_ServerSettings> {
     ) == true;
   }
 
-  Future<void> _save() async {
+  Future<void> _resetServer() async {
     if (_busy) return;
-    final server = _server.text.trim();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('重置服务器配置？'),
+        content: const Text('将清除服务器地址和已保存的服务器身份。重新配置前不能用连接码跨网连接；局域网信任记录和本机密码会保留。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('重置')),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _save(reset: true);
+  }
+
+  Future<void> _save({bool reset = false}) async {
+    if (_busy) return;
+    final server = reset ? '' : _server.text.trim();
     if (server.isNotEmpty && !validServer(server)) {
       setState(() => _error = '请输入有效的服务器 IPv4、IPv6 或域名');
       return;
@@ -840,7 +856,10 @@ class _ServerSettingsState extends State<_ServerSettings> {
         await bind.mainSetOption(key: 'sindre-server-fingerprint', value: '');
         if (bind.mainGetOptionSync(key: 'custom-rendezvous-server').isNotEmpty ||
             bind.mainGetOptionSync(key: 'key').isNotEmpty ||
-            bind.mainGetOptionSync(key: 'relay-server').isNotEmpty) {
+            bind.mainGetOptionSync(key: 'relay-server').isNotEmpty ||
+            bind.mainGetOptionSync(key: 'api-server').isNotEmpty ||
+            bind.mainGetOptionSync(key: 'sindre-server-address').isNotEmpty ||
+            bind.mainGetOptionSync(key: 'sindre-server-fingerprint').isNotEmpty) {
           throw StateError('清除配置未完整生效');
         }
         if (mounted) Navigator.of(context).pop(true);
@@ -853,7 +872,7 @@ class _ServerSettingsState extends State<_ServerSettings> {
           _stripIPv6Brackets(server).toLowerCase();
       if (sameServer && oldKey.isNotEmpty && oldKey != bootstrap.publicKey) {
         if (mounted) setState(() => _error =
-            '服务器身份发生变化，已阻止自动替换。若确认服务器已重装，请先清空服务器地址，再重新添加。');
+            '服务器身份发生变化，已阻止自动替换。若确认服务器已重装，请先重置服务器配置，再重新添加。');
         return;
       }
       if (!sameServer || oldKey.isEmpty) {
@@ -894,7 +913,8 @@ class _ServerSettingsState extends State<_ServerSettings> {
         try {
           await restore();
           if (mounted) setState(() =>
-              _error = '服务器配置失败，已恢复原配置。请检查地址、网络及服务器 TCP 21120。');
+              _error = reset ? '重置失败，已恢复原配置。' :
+                  '服务器配置失败，已恢复原配置。请检查地址、网络及服务器 TCP 21120。');
         } catch (_) {
           if (mounted) setState(() => _error = '配置失败且恢复失败，请重新检查服务器设置');
         }
@@ -918,7 +938,13 @@ class _ServerSettingsState extends State<_ServerSettings> {
           controller: _server,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: const InputDecoration(labelText: '服务器 IP / 域名'),
+          decoration: InputDecoration(
+            labelText: '服务器 IP / 域名',
+            suffixIcon: TextButton(
+              onPressed: _busy ? null : _resetServer,
+              child: const Text('重置'),
+            ),
+          ),
         ),
         const SizedBox(height: 6),
         const Align(

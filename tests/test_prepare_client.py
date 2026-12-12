@@ -505,6 +505,22 @@ android:name=".PermissionRequestTransparentActivity"'''
         self.assertIn("bash /checks/test-x11-input.sh", workflow)
         self.assertIn("needs: [build_windows, build_other, verify_linux_desktop]", workflow)
 
+    def test_server_reset_limits_scope_and_preserves_recovery(self):
+        ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
+        dialog = ui.split("class _ServerSettingsState", 1)[1].split("class _FixedPasswordPanel", 1)[0]
+        reset = dialog.split("Future<void> _resetServer()", 1)[1].split("Future<void> _save", 1)[0]
+        self.assertIn("if (confirmed == true && mounted) await _save(reset: true);", reset)
+        self.assertIn("onPressed: _busy ? null : _resetServer", dialog)
+        clear = dialog.split("if (server.isEmpty) {", 1)[1].split("final bootstrap", 1)[0]
+        keys = ("key", "custom-rendezvous-server", "relay-server", "api-server",
+                "sindre-server-address", "sindre-server-fingerprint")
+        self.assertEqual(clear.count("mainSetOption"), len(keys))
+        for key in keys:
+            self.assertIn(f"mainSetOption(key: '{key}', value: '')", clear)
+            self.assertIn(f"mainGetOptionSync(key: '{key}').isNotEmpty", clear)
+        self.assertIn("await restore();", dialog)
+        self.assertIn("if (!sameServer || oldKey.isEmpty)", dialog)
+
     def test_workflow_release_only(self):
         paths = sorted((ROOT / ".github/workflows").glob("*.yml"))
         self.assertEqual([p.name for p in paths], ["client-build-verify.yml", "server.yml"])
