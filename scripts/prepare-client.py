@@ -565,6 +565,17 @@ def patch_lan_status_ffi(text):
 
 def patch_lan(text):
     # 发现协议与原版 RustDesk 隔离，旧缓存不作为发现结果。
+    text = replace_once(text, '    let sockets = send_query()?;',
+        '''    let sockets = match send_query() {
+        Ok(sockets) => sockets,
+        Err(err) => {
+            // 网络断开或无可绑定接口时，不再显示上一个网络的设备。
+            config::LanPeers::store(&[]);
+            #[cfg(feature = "flutter")]
+            crate::flutter_ffi::main_load_lan_peers();
+            return Err(err);
+        }
+    };''')
     text = replace_once(text, 'p.cmd == "ping"', 'p.cmd == "sindredesk-ping-v1"')
     text = replace_once(text, 'cmd: "ping".to_owned()', 'cmd: "sindredesk-ping-v1".to_owned()')
     text = replace_once(text, 'cmd: "pong".to_owned()', 'cmd: "sindredesk-pong-v1".to_owned()')
