@@ -158,10 +158,16 @@ def run(root):
             diagnostics = os.environ.get("SINDREDESK_TEST_DIAGNOSTICS")
             if window_id and diagnostics:
                 try:
-                    subprocess.run(["import", "-window", window_id, "-gravity", "NorthEast",
-                                    "-crop", "128x76+0+0", "+repage",
+                    window = subprocess.check_output(
+                        ["xdotool", "getwindowgeometry", "--shell", window_id], text=True, timeout=5)
+                    width = int(re.search(r"^WIDTH=(\d+)$", window, re.M)[1])
+                    # 桌面正文最大宽 440，居中且两侧至少留 20；工具栏与窗口右边并不对齐。
+                    right = min(width - 20, (width + 440) // 2)
+                    crop = f"128x76+{max(0, right - 128)}+0"
+                    print(f"Capturing centered content toolbar crop {crop} in {width}px window", flush=True)
+                    subprocess.run(["import", "-window", window_id, "-crop", crop, "+repage",
                                     str(Path(diagnostics) / "settings-toolbar.png")], check=True, timeout=5)
-                except (OSError, subprocess.SubprocessError) as exc:
+                except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
                     print(f"Could not capture toolbar: {exc}", flush=True)
             print(f"Desktop client exit status: {app.poll()}", flush=True)
             print("Desktop client startup output:", flush=True)
