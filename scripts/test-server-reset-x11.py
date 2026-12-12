@@ -150,21 +150,37 @@ def run(root):
             subprocess.run(["xwininfo", "-id", window_id], check=True, timeout=5)
             subprocess.run(["xdotool", "windowactivate", "--sync", window_id], check=True, timeout=5)
             print("SindreDesk X11 window is visible and focused.", flush=True)
-            info = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window_id],
-                                           text=True, timeout=5)
-            width = int(re.search(r"^WIDTH=(\d+)$", info, re.M)[1])
-            # 两版 1× 安装包截图的齿轮中心均位于正文右缘左侧 20px、窗口顶部下方 40px。
-            right = min(width - 20, (width + 440) // 2)
-            def toolbar_painted():
-                # 原测试只等 X11 窗口映射，Flutter 首帧可能还没把按钮画出来。
+            def window_size():
+                info = subprocess.check_output(
+                    ["xdotool", "getwindowgeometry", "--shell", window_id], text=True, timeout=5)
+                return tuple(int(re.search(rf"^{key}=(\d+)$", info, re.M)[1])
+                             for key in ("WIDTH", "HEIGHT"))
+
+            last_size = None
+            last_change = time.monotonic()
+
+            def ready_gear():
+                nonlocal last_size, last_change
+                size = window_size()
+                if size != last_size:
+                    print(f"Window geometry now {size[0]}x{size[1]}.", flush=True)
+                    last_size, last_change = size, time.monotonic()
+                    return None
+                # Flutter 从启动窗口切换为固定尺寸，不能缓存启动时的坐标。
+                if time.monotonic() - last_change < 1.2:
+                    return None
+                width, _ = size
+                right = min(width - 20, (width + 440) // 2)
                 light_ratio = capture_window(
                     window_id, "-crop", f"26x26+{right-33}+27", "+repage",
                     "-colorspace", "gray", "-threshold", "55%", "-format", "%[fx:mean]", "info:")
-                return 0.55 < float(light_ratio) < 0.99
+                if window_size() != size or not 0.55 < float(light_ratio) < 0.99:
+                    return None
+                return right - 20, 40
 
-            wait_for(toolbar_painted, "settings gear was not painted before click")
-            print("Settings gear pixels rendered before mouse input.", flush=True)
-            click_at(window_id, right - 20, 40)
+            x, y = wait_for(ready_gear, "settings gear was not painted in stable window")
+            print(f"Settings gear pixels rendered at {x},{y} in stable window.", flush=True)
+            click_at(window_id, x, y)
             wait_for(lambda: find_unique(window_id, "局域网兼容模式", partial=True),
                      "settings did not visibly open after clicking the gear")
             print("Settings dialog is visible after clicking the gear.", flush=True)
