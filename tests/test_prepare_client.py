@@ -92,7 +92,12 @@ class PrepareClientTests(unittest.TestCase):
         self.assertIn("FilteringTextInputFormatter.allow(RegExp(r'[0-9.: ]'))", ui)
         source = (ROOT / "scripts/prepare-client.py").read_text()
         self.assertIn("TitleBarStyle.normal", source)
-        self.assertIn("const Size(420, 480)", source)
+        for bound in ("size", "minimumSize", "maximumSize"):
+            self.assertIn(f"{bound}: const Size(420, 480)", source)
+        main_patch = source.split("def patch_main", 1)[1].split("def patch_desktop_tab", 1)[0]
+        self.assertIn("setResizable(false);", main_patch)
+        self.assertIn("await windowManager.setMaximizable(false);", main_patch)
+        self.assertNotIn("setResizable(true);", main_patch)
 
     def test_host_info_independent_of_server(self):
         ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
