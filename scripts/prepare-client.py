@@ -712,7 +712,6 @@ def patch_desktop_tab(text):
     text = "import '../../sindre/sindre_home.dart';\n" + text
     text = replace_once(text, 'page: DesktopHomePage(', 'page: const SindreHome(')
     text = replace_once(text, 'offstage: bind.isIncomingOnly() || bind.isDisableSettings(),', 'offstage: true,')
-    text = replace_once(text, "import 'package:window_manager/window_manager.dart';\n", '')
     # 设置是对话框，不沿用上游标签页的窗口伸缩逻辑。
     text = replace_once(text, '''    if (bind.isIncomingOnly()) {
       tabController.onSelected = (key) {
