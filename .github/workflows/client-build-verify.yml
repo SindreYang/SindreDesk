@@ -126,6 +126,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang cmake curl libclang-dev llvm-dev nasm ninja-build pkg-config libayatana-appindicator3-dev libasound2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libunwind-dev libpam0g-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libssl-dev libwayland-dev wayland-protocols
+      - name: Ensure unzip is available (Windows)
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            choco install unzip --version=6.0.0.20250209 --yes --no-progress
+            choco_bin="$(cygpath -u "${ChocolateyInstall:-C:/ProgramData/chocolatey}")/bin"
+            export PATH="$choco_bin:$PATH"
+            cygpath -w "$choco_bin" >> "$GITHUB_PATH"
+          fi
+          command -v unzip
       - name: Install LLVM (Windows)
         if: matrix.platform == 'windows'
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
@@ -241,6 +252,12 @@ jobs:
           if [[ "${{ matrix.role }}" == host ]]; then app="SindreDeskHost"; else app="SindreDeskDual"; fi
           test -s "flutter/build/windows/x64/runner/Release/$app.exe"
           test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
+      - name: Verify native Windows main window constraints
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $app = if ('${{ matrix.role }}' -eq 'host') { 'SindreDeskHost' } else { 'SindreDeskDual' }
+          & "$env:GITHUB_WORKSPACE/scripts/test-windows-window.ps1" -Executable "flutter/build/windows/x64/runner/Release/$app.exe"
       - name: Build Windows EXE installer
         if: matrix.platform == 'windows'
         shell: pwsh
