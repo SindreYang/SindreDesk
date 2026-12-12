@@ -64,9 +64,10 @@ def action_nodes(label, role=None):
             yield node, bounds
 
 
-def click(label, role=pyatspi.ROLE_PUSH_BUTTON):
+def click(label):
     def last_visible_button():
-        matches = list(action_nodes(label, role))
+        # Flutter/GTK 在不同版本上可能把有动作的控件标为 panel。
+        matches = list(action_nodes(label, pyatspi.ROLE_PUSH_BUTTON)) or list(action_nodes(label))
         return matches[-1] if matches else None
 
     _, box = wait_for(last_visible_button, f"missing button: {label}")

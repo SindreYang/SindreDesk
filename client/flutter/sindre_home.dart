@@ -483,7 +483,17 @@ class _SindreHomeState extends State<SindreHome> {
         _showHost = !_showHost;
         _message = '';
       })),
-    IconButton(tooltip: '设置', onPressed: _settings, icon: const Icon(Icons.settings_outlined)),
+    Semantics(
+      button: true,
+      label: '设置',
+      excludeSemantics: true,
+      onTap: _settings,
+      child: IconButton(
+        tooltip: '设置',
+        onPressed: _settings,
+        icon: const Icon(Icons.settings_outlined),
+      ),
+    ),
   ]);
 
   @override

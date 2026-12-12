@@ -505,6 +505,13 @@ android:name=".PermissionRequestTransparentActivity"'''
         self.assertIn("bash /checks/test-x11-input.sh", workflow)
         self.assertIn("needs: [build_windows, build_other, verify_linux_desktop]", workflow)
 
+    def test_server_settings_icon_has_accessible_button(self):
+        source = (ROOT / "client" / "flutter" / "sindre_home.dart").read_text(encoding="utf-8")
+        header = source.split("Widget _header(", 1)[1].split("@override", 1)[0]
+        self.assertRegex(header, r"Semantics\(\s*button: true,\s*label: '设置',")
+        self.assertIn("onTap: _settings", header)
+        self.assertIn("onPressed: _settings", header)
+
     def test_server_reset_limits_scope_and_preserves_recovery(self):
         ui = (ROOT / "client/flutter/sindre_home.dart").read_text()
         dialog = ui.split("class _ServerSettingsState", 1)[1].split("class _FixedPasswordPanel", 1)[0]
