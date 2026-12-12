@@ -132,29 +132,56 @@ def focus_server_field(window_id):
     click_at(window_id, 120, y)
 
 
+def reset_confirmation_buttons(pixels):
+    """识别两版 Ubuntu 实拍中的白色确认框、文字取消和实心重置。"""
+    width, height = 330, 308
+    if len(pixels) != width * height * 3:
+        return None
+
+    def light(x, y):
+        return min(pixels[3 * (y * width + x):3 * (y * width + x) + 3])
+
+    # 这两处在弹窗内，另外两处落在变暗的背景上。
+    if min(light(15, 61), light(175, 200)) < 235:
+        return None
+    if max(light(175, 36), light(175, 280)) > 155:
+        return None
+    cancel, reset = [], []
+    for y in range(205, 258):
+        for x in range(200, width):
+            i = 3 * (y * width + x)
+            r, g, b = pixels[i:i + 3]
+            if b - r >= 65 and b - g >= 25 and g - r >= 45:
+                (cancel if x < 250 else reset).append((x, y))
+    if not (90 <= len(cancel) <= 360 and 1000 <= len(reset) <= 2100):
+        return None
+
+    def center(hits):
+        xs, ys = zip(*hits)
+        return ((min(xs) + max(xs)) // 2 + 45, (min(ys) + max(ys)) // 2 + 86)
+
+    left, right = center(cancel), center(reset)
+    return (left, right) if 48 <= right[0] - left[0] <= 85 and abs(left[1] - right[1]) <= 5 else None
+
+
+def visible_reset_confirmation(window_id):
+    return reset_confirmation_buttons(capture_window(
+        window_id, "-crop", "330x308+45+86", "+repage",
+        "-colorspace", "sRGB", "-depth", "8", "rgb:-"))
+
+
 def open_reset_confirmation(window_id):
     x, y = settings_field_row(window_id)
     click_at(window_id, x, y)
-    wait_for(lambda: find_unique(window_id, "重置服务器配置", partial=True),
+    wait_for(lambda: visible_reset_confirmation(window_id),
              "reset confirmation did not open from the server field")
-    print("Reset confirmation is visible.", flush=True)
+    print("Reset confirmation and both real buttons are visible.", flush=True)
 
 
 def confirm_action(window_id, label):
-    def buttons():
-        labels = screenshot_labels(window_id)
-        title = matching(labels, "重置服务器配置", partial=True)
-        if len(title) != 1:
-            return None
-        cancel = matching(labels, "取消")
-        reset = matching(labels, "重置")
-        pairs = [(c, r) for c in cancel for r in reset
-                 if title[0][2] < c[2] and abs(c[2] - r[2]) <= 4 and 12 < r[1] - c[1] < 115]
-        return pairs[0] if len(pairs) == 1 else None
-
-    cancel, reset = wait_for(buttons, "reset confirmation buttons were not visually identifiable")
-    _, x, y = cancel if label == "取消" else reset
-    click_at(window_id, x, y)
+    cancel, reset = wait_for(lambda: visible_reset_confirmation(window_id),
+                             "reset confirmation buttons were not visually identifiable")
+    click_at(window_id, *(cancel if label == "取消" else reset))
 
 
 def disk_options(path):
@@ -229,7 +256,7 @@ def run(root):
             print("Settings dialog is visible after clicking the gear.", flush=True)
             open_reset_confirmation(window_id)
             confirm_action(window_id, "取消")
-            wait_for(lambda: not matching(screenshot_labels(window_id), "重置服务器配置", partial=True)
+            wait_for(lambda: not visible_reset_confirmation(window_id)
                      and find_unique(window_id, "局域网兼容模式", partial=True),
                      "cancel did not return to server settings")
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "cancel changed settings"
