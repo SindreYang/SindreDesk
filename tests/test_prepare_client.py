@@ -210,7 +210,9 @@ class PrepareClientTests(unittest.TestCase):
         self.assertNotIn("Secure offline LAN mode is not available", source)
 
     def test_lan_peer_data_patches(self):
-        lan = '''p.cmd == "ping"
+        lan = '''    let sockets = send_query()?;
+    let rx = spawn_wait_responses(sockets);
+p.cmd == "ping"
 cmd: "ping".to_owned()
 cmd: "pong".to_owned()
 if p.cmd == "pong" {
@@ -225,6 +227,13 @@ if p.cmd == "pong" {
         self.assertIn('p.cmd == "sindredesk-ping-v1"', result)
         self.assertIn('p.cmd == "sindredesk-pong-v1" && addr.port() == get_broadcast_port()', result)
         self.assertIn("Vec<config::DiscoveryPeer> = Vec::new()", result)
+        query = result.split("let rx = spawn_wait_responses", 1)[0]
+        self.assertIn("Ok(sockets) => sockets", query)
+        self.assertIn("config::LanPeers::store(&[]);", query)
+        self.assertIn('''#[cfg(feature = "flutter")]
+            crate::flutter_ffi::main_load_lan_peers();''', query)
+        self.assertLess(query.index("LanPeers::store"), query.index("main_load_lan_peers"))
+        self.assertLess(query.index("main_load_lan_peers"), query.index("return Err(err)"))
         ui = '''pub fn discover() {
     std::thread::spawn(move || {
         allow_err!(crate::lan::discover());
