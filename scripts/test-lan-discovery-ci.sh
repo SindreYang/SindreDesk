@@ -9,6 +9,9 @@ image="desk-lan-image:$suffix"
 a="desk-lan-viewer-$suffix"
 b="desk-lan-peer-$suffix"
 peer="172.30.96.22"
+# 构建时写入的项目专用端口，不使用上游默认端口。
+lan_port=$(sed -nE 's/^LAN_DISCOVERY_PORT = ([0-9]+)$/\1/p' "$scripts/prepare-client.py")
+[[ "$lan_port" =~ ^[0-9]{1,5}$ ]] && ((lan_port >= 1024 && lan_port <= 65535))
 tmp=$(mktemp -d)
 cleanup() {
     docker rm -f "$a" "$b" >/dev/null 2>&1 || true
@@ -50,13 +53,19 @@ start() {
 start "$b" "$peer"
 start "$a" 172.30.96.21
 # 原生被控端先绑定本产品 LAN 监听端口，避免把启动等待误判为发现失败。
-listen() { docker exec "$b" ss -H -lun 'sport = :21119' | grep -q '[0-9]'; }
+listen() { docker exec "$b" ss -H -lun "sport = :$lan_port" | grep -q '[0-9]'; }
+listener_failure() {
+    printf 'Packaged peer did not bind the SindreDesk LAN discovery port %s\n' "$lan_port" >&2
+    docker logs --tail 25 "$b" >&2 || true
+    docker exec "$b" ss -H -lun >&2 || true
+    return 1
+}
 for _ in {1..30}; do if listen; then break; fi; sleep 1; done
-listen || { echo "Packaged peer did not start its native LAN listener"; exit 1; }
+listen || listener_failure
 
 docker exec "$a" python3 /checks/test-lan-discovery-x11.py initial "$peer"
 docker network disconnect "$net" "$b"
 docker exec "$a" python3 /checks/test-lan-discovery-x11.py disconnected "$peer"
 docker network connect --ip "$peer" "$net" "$b"
-listen || { echo "Packaged peer lost its native LAN listener"; exit 1; }
+listen || listener_failure
 docker exec "$a" python3 /checks/test-lan-discovery-x11.py reconnected "$peer"
