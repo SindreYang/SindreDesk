@@ -39,8 +39,17 @@ def parse_labels(tsv):
     return labels
 
 
+def capture_window(window_id):
+    return subprocess.check_output(["import", "-window", window_id, "png:-"], timeout=8)
+
+
+def crop_window(window_id, crop, *args):
+    return subprocess.check_output(["convert", "png:-", "-crop", crop, "+repage", *args],
+                                   input=capture_window(window_id), timeout=8)
+
+
 def capture_labels(window_id):
-    frame = subprocess.check_output(["import", "-window", window_id, "png:-"], timeout=8)
+    frame = capture_window(window_id)
     sized = subprocess.check_output(["convert", "png:-", "-resize", "300%", "png:-"],
                                     input=frame, timeout=8)
     tsv = subprocess.check_output(
@@ -68,10 +77,36 @@ def click_label(window_id, label):
                     "sleep", "0.15", "click", "1"], check=True, timeout=5)
 
 
+def switch_control_role(window_id):
+    def locate():
+        out = subprocess.check_output(["xdotool", "getwindowgeometry", "--shell", window_id],
+                                      text=True, timeout=4)
+        if not re.search(r"^WIDTH=420$", out, re.M) or not re.search(r"^HEIGHT=480$", out, re.M):
+            return None
+        width, height = 48, 26
+        crop = crop_window(window_id, "48x26+307+27", "-colorspace", "gray", "-depth", "8", "gray:-")
+        if len(crop) != width * height:
+            return None
+        points = [(i % width, i // width) for i, shade in enumerate(crop) if shade < 110]
+        if not 24 <= len(points) <= 280:
+            return None
+        xs, ys = zip(*points)
+        if not 11 <= max(xs) - min(xs) <= 25 or not 6 <= max(ys) - min(ys) <= 23:
+            return None
+        return 307 + (min(xs) + max(xs)) // 2, 27 + (min(ys) + max(ys)) // 2
+
+    # 双角色包默认是被控端。切换图标紧邻设置左侧，实际出现控制端标签才算成功。
+    x, y = wait_for(locate, "双角色界面未找到切换图标")
+    subprocess.run(["xdotool", "mousemove", "--window", window_id, str(x), str(y),
+                    "sleep", "0.15", "click", "1"], check=True, timeout=5)
+    print("Clicked the visible dual-role switch.", flush=True)
+
+
 def run(phase, peer_ip):
     wid = wait_for(lambda: next(iter(windows()), None), "SindreDesk 桌面窗口未出现")
     if phase == "initial":
         subprocess.run(["xdotool", "windowactivate", "--sync", wid], check=True, timeout=8)
+        switch_control_role(wid)
         click_label(wid, "局域网设备")
     click_label(wid, "刷新设备")
     def observed():
@@ -87,4 +122,10 @@ def run(phase, peer_ip):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], sys.argv[2])
+    if sys.argv[1] == "diagnostic":
+        wid = next(iter(windows()), None)
+        if wid:
+            # 仅输出右上导航局部，测试实例的设备编号与其余配置不随工件上传。
+            sys.stdout.buffer.write(crop_window(wid, "135x184+275+8", "png:-"))
+    else:
+        run(sys.argv[1], sys.argv[2])

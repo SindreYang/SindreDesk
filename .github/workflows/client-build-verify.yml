@@ -507,6 +507,14 @@ jobs:
       - name: Verify LAN discovery across two installed clients
         if: matrix.ubuntu == '24.04'
         run: bash scripts/test-lan-discovery-ci.sh release/SindreDesk-linux-x64.deb
+      - name: Upload cropped LAN navigation diagnostics on failure
+        if: failure() && matrix.ubuntu == '24.04'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sindredesk-lan-navigation-ubuntu-24.04
+          path: ${{ runner.temp }}/sindredesk-lan/client-navigation.png
+          if-no-files-found: ignore
+          retention-days: 3
   build_other:
     needs: [bridge, platform_preflight]
     strategy:

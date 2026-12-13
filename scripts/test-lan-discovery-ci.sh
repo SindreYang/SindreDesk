@@ -14,6 +14,16 @@ lan_port=$(sed -nE 's/^LAN_DISCOVERY_PORT = ([0-9]+)$/\1/p' "$scripts/prepare-cl
 [[ "$lan_port" =~ ^[0-9]{1,5}$ ]] && ((lan_port >= 1024 && lan_port <= 65535))
 tmp=$(mktemp -d)
 cleanup() {
+    local status=$?
+    if ((status != 0)); then
+        local out="$RUNNER_TEMP/sindredesk-lan"
+        mkdir -p "$out"
+        if docker exec "$a" python3 /checks/test-lan-discovery-x11.py diagnostic "$peer" >"$out/client-navigation.png"; then
+            test -s "$out/client-navigation.png" || rm -f "$out/client-navigation.png"
+        else
+            rm -f "$out/client-navigation.png"
+        fi
+    fi
     docker rm -f "$a" "$b" >/dev/null 2>&1 || true
     docker network rm "$net" >/dev/null 2>&1 || true
     docker image rm "$image" >/dev/null 2>&1 || true
