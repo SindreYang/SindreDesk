@@ -44,9 +44,9 @@ def capture_window(window_id, *convert_args):
         ["convert", "png:-", *convert_args], input=frame, timeout=8)
 
 
-def screenshot_labels(window_id):
+def screenshot_labels(window_id, *crop):
     """通过截图识别真实渲染的标签；不保存或上传完整窗口。"""
-    frame = capture_window(window_id, "-resize", "300%", "png:-")
+    frame = capture_window(window_id, *crop, "-resize", "300%", "png:-")
     tsv = subprocess.check_output(
         ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--psm", "11", "tsv"],
         input=frame, stderr=subprocess.DEVNULL, timeout=10).decode()
@@ -184,6 +184,43 @@ def confirm_action(window_id, label):
     click_at(window_id, *(cancel if label == "取消" else reset))
 
 
+def filled_action_center(pixels, width, height):
+    """识别设置页末尾唯一实心蓝按钮，不匹配文字按钮或输入边框。"""
+    if len(pixels) != width * height * 3:
+        return None
+    hits = []
+    for i in range(width * height):
+        r, g, b = pixels[3 * i:3 * i + 3]
+        if b - r >= 65 and b - g >= 25 and g - r >= 45:
+            hits.append((i % width, i // width))
+    if not 850 <= len(hits) <= 2400:
+        return None
+    xs, ys = zip(*hits)
+    w, h = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+    if not (42 <= w <= 92 and 28 <= h <= 40 and len(hits) >= 0.55 * w * h):
+        return None
+    return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
+
+def click_settings_save(window_id):
+    def locate():
+        if visible_reset_confirmation(window_id):
+            return None
+        return filled_action_center(capture_window(
+            window_id, "-crop", "120x175+290+275", "+repage",
+            "-colorspace", "sRGB", "-depth", "8", "rgb:-"), 120, 175)
+    x, y = wait_for(locate, "the filled Save button was not visible in server settings")
+    click_at(window_id, x + 290, y + 275)
+    print("Clicked the visible filled Save button in server settings.", flush=True)
+
+
+def blank_save_warning(window_id):
+    # 说明会折成多行；只识别真实提示区域，不依赖按钮文字或精确行分组。
+    labels = screenshot_labels(window_id, "-crop", "324x170+48+140", "+repage")
+    warning = "".join(item[0] for item in sorted(labels, key=lambda p: (p[2] // 5, p[1])))
+    return "清除原配置" in warning or ("请输入服务器" in warning and "请点击" in warning)
+
+
 def disk_options(path):
     data = path.read_text()
     match = re.search(r"^\[options\]\s*\n((?:[^\[].*\n?)*)", data, re.M)
@@ -264,8 +301,8 @@ def run(root):
 
             focus_server_field(window_id)
             subprocess.run(["xdotool", "key", "ctrl+a", "BackSpace"], check=True, timeout=5)
-            click_label(window_id, "保存")
-            wait_for(lambda: find_unique(window_id, "清除原配置", partial=True),
+            click_settings_save(window_id)
+            wait_for(lambda: blank_save_warning(window_id),
                      "blank ordinary save did not show its warning")
             assert all(disk_options(config).get(k) == v for k, v in fixture.items()), "blank save changed settings"
             print("PASS blank save keeps existing server configuration", flush=True)
@@ -301,7 +338,7 @@ def run(root):
                         (Path(diagnostics) / "reset-confirmation.png").write_bytes(popup)
                     # 仅在已识别设置弹窗时保留局部合成表单；完整窗口只留在内存。
                     if find_unique(window_id, "局域网兼容模式", partial=True) and width == 420:
-                        form = capture_window(window_id, "-crop", "330x270+45+85",
+                        form = capture_window(window_id, "-crop", "350x365+35+55",
                                               "+repage", "png:-")
                         (Path(diagnostics) / "settings-form.png").write_bytes(form)
                 except (OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
