@@ -252,6 +252,12 @@ jobs:
           if [[ "${{ matrix.role }}" == host ]]; then app="SindreDeskHost"; else app="SindreDeskDual"; fi
           test -s "flutter/build/windows/x64/runner/Release/$app.exe"
           test -s flutter/build/windows/x64/runner/Release/librustdesk.dll
+      - name: Verify native Windows main window constraints
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $app = if ('${{ matrix.role }}' -eq 'host') { 'SindreDeskHost' } else { 'SindreDeskDual' }
+          & "$env:GITHUB_WORKSPACE/scripts/test-windows-window.ps1" -Executable "flutter/build/windows/x64/runner/Release/$app.exe"
       - name: Build Windows EXE installer
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -459,7 +465,9 @@ jobs:
           UBUNTU_VERSION: ${{ matrix.ubuntu }}
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sindredesk-ui"
           docker run --rm \
+            -v "$RUNNER_TEMP/sindredesk-ui:/ui-diagnostics" \
             -v "$GITHUB_WORKSPACE/release/SindreDesk-linux-x64.deb:/tmp/sindre.deb:ro" \
             -v "$GITHUB_WORKSPACE/scripts:/checks:ro" \
             "ubuntu:$UBUNTU_VERSION" bash -ec '
@@ -477,10 +485,25 @@ jobs:
               ldconfig -p | grep -E "libxdo\.so\.(3|4)" >/dev/null
               apt-get -o Acquire::Retries=3 install -y --no-install-recommends binutils xvfb xauth fontconfig fonts-dejavu-core xdotool x11-utils python3
               bash /checks/check-linux-host.sh /usr/lib/sindredesk-dual
-              bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
               bash /checks/test-x11-input.sh
+              apt-get -o Acquire::Retries=3 install -y --no-install-recommends dbus dbus-x11 fonts-noto-cjk openbox imagemagick tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+              export SINDREDESK_TEST_DIAGNOSTICS=/ui-diagnostics
+              # Start the reset client before the smoke client can leave a native service behind.
+              timeout 150 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" bash /checks/run-reset-x11-session.sh
+              bash /checks/smoke-linux-host.sh /usr/lib/sindredesk-dual
               dpkg-query -W sindredesk
             '
+      - name: Upload cropped reset diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sindredesk-reset-toolbar-ubuntu-${{ matrix.ubuntu }}
+          path: |
+            ${{ runner.temp }}/sindredesk-ui/settings-toolbar.png
+            ${{ runner.temp }}/sindredesk-ui/settings-form.png
+            ${{ runner.temp }}/sindredesk-ui/reset-confirmation.png
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Verify LAN discovery across two installed clients
         if: matrix.ubuntu == '24.04'
         run: bash scripts/test-lan-discovery-ci.sh release/SindreDesk-linux-x64.deb

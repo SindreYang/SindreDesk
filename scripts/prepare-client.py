@@ -700,18 +700,22 @@ def patch_main(text):
       isMainWindow: true, alwaysOnTop: alwaysOnTop);''',
         '''  final host = bind.isIncomingOnly();
   final windowOptions = WindowOptions(
-    size: host ? const Size(420, 480) : const Size(420, 480),
-    minimumSize: const Size(360, 320),
+    size: const Size(420, 480),
+    minimumSize: const Size(420, 480),
+    maximumSize: const Size(420, 480),
     center: true,
     alwaysOnTop: alwaysOnTop,
     titleBarStyle: TitleBarStyle.normal,
     title: host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'),
   );''')
     text = replace_once(text, '    await restoreWindowPosition(WindowType.Main);',
-        '    // Compact main window: do not restore obsolete oversized bounds.\n    await windowManager.center();')
+        '''    // 固定主窗口；Linux 使用窗口大小约束和自定义边框开关。
+    setResizable(false);
+    if (isWindows) await windowManager.setMaximizable(false);
+    await windowManager.center();''')
     text = replace_once(text, '    windowManager.setTitle(getWindowName());',
         "    windowManager.setTitle(host ? '被控端' : (bind.isOutgoingOnly() ? '控制端' : 'SindreDesk'));")
-    text = replace_once(text, '    setResizable(!bind.isIncomingOnly());', '    setResizable(true);')
+    text = replace_once(text, '    // Do not use `windowManager.setResizable()` here.\n    setResizable(!bind.isIncomingOnly());\n', '')
     return text
 
 
@@ -719,8 +723,19 @@ def patch_desktop_tab(text):
     text = "import '../../sindre/sindre_home.dart';\n" + text
     text = replace_once(text, 'page: DesktopHomePage(', 'page: const SindreHome(')
     text = replace_once(text, 'offstage: bind.isIncomingOnly() || bind.isDisableSettings(),', 'offstage: true,')
-    text = replace_once(text, 'windowManager.setSize(getIncomingOnlyHomeSize());\n          setResizable(false);',
-        'windowManager.setSize(const Size(420, 480));\n          setResizable(true);')
+    # 设置是对话框，不沿用上游标签页的窗口伸缩逻辑。
+    text = replace_once(text, '''    if (bind.isIncomingOnly()) {
+      tabController.onSelected = (key) {
+        if (key == kTabLabelHomePage) {
+          windowManager.setSize(getIncomingOnlyHomeSize());
+          setResizable(false);
+        } else {
+          windowManager.setSize(getIncomingOnlySettingsSize());
+          setResizable(true);
+        }
+      };
+    }
+''', '')
     return text
 
 
