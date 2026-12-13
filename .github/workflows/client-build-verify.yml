@@ -481,6 +481,9 @@ jobs:
               bash /checks/test-x11-input.sh
               dpkg-query -W sindredesk
             '
+      - name: Verify LAN discovery across two installed clients
+        if: matrix.ubuntu == '24.04'
+        run: bash scripts/test-lan-discovery-ci.sh release/SindreDesk-linux-x64.deb
   build_other:
     needs: [bridge, platform_preflight]
     strategy:
